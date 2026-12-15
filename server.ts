@@ -1,10 +1,208 @@
-import express from 'express';
+import express, { Request as ExpressRequest, Response as ExpressResponse, NextFunction } from 'express';
+import crypto from 'crypto';
+import dns from 'dns';
+import net from 'net';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Session signing key: read from env or fall back to an in-memory CSPRNG secret
+const SESSION_SIGNING_KEY = process.env.ADMIN_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
+
+interface StoredAdminCredential {
+  username: string;
+  salt: string;
+  hash: string;
+}
+
+// In-memory first-run claimed credential (only active when process.env.ADMIN_PASSWORD is unset)
+let claimedAdminCredential: StoredAdminCredential | null = null;
+
+// Revoked token IDs (jti) for explicit logout
+const revokedTokenIds = new Set<string>();
+
+// Simple in-memory login rate limiter
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+const MAX_LOGIN_ATTEMPTS = 10;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+
+function checkRateLimit(clientKey: string): boolean {
+  const now = Date.now();
+  const entry = loginAttempts.get(clientKey);
+  if (!entry || now > entry.resetAt) {
+    loginAttempts.set(clientKey, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= MAX_LOGIN_ATTEMPTS) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
+
+function resetRateLimit(clientKey: string): void {
+  loginAttempts.delete(clientKey);
+}
+
+function getEnvAdminConfig(): { configured: boolean; username: string; password: string } {
+  const envPass = process.env.ADMIN_PASSWORD?.trim() || '';
+  const envUser = process.env.ADMIN_USERNAME?.trim() || 'admin';
+  return {
+    configured: envPass.length > 0,
+    username: envUser,
+    password: envPass,
+  };
+}
+
+function safeEqualStrings(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function hashPasswordScrypt(password: string, salt?: string): { salt: string; hash: string } {
+  const useSalt = salt || crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, useSalt, 64).toString('hex');
+  return { salt: useSalt, hash: derived };
+}
+
+function verifyScryptPassword(password: string, stored: StoredAdminCredential): boolean {
+  const derived = crypto.scryptSync(password, stored.salt, 64);
+  const expected = Buffer.from(stored.hash, 'hex');
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+}
+
+interface AdminTokenPayload {
+  sub: string;
+  role: 'admin';
+  jti: string;
+  exp: number;
+}
+
+function signAdminToken(username: string): string {
+  const payload: AdminTokenPayload = {
+    sub: username,
+    role: 'admin',
+    jti: crypto.randomBytes(16).toString('hex'),
+    exp: Date.now() + SESSION_TTL_MS,
+  };
+  const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SESSION_SIGNING_KEY)
+    .update(encodedPayload)
+    .digest('base64url');
+  return `${encodedPayload}.${sig}`;
+}
+
+function verifyAdminToken(token: string): AdminTokenPayload | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encodedPayload, providedSig] = parts;
+  if (!encodedPayload || !providedSig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SIGNING_KEY)
+    .update(encodedPayload)
+    .digest('base64url');
+
+  const bufProvided = Buffer.from(providedSig, 'utf8');
+  const bufExpected = Buffer.from(expectedSig, 'utf8');
+  if (bufProvided.length !== bufExpected.length || !crypto.timingSafeEqual(bufProvided, bufExpected)) {
+    return null;
+  }
+
+  try {
+    const payload = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8')) as AdminTokenPayload;
+    if (!payload || payload.role !== 'admin' || !payload.sub || !payload.jti || !payload.exp) {
+      return null;
+    }
+    if (Date.now() > payload.exp) return null;
+    if (revokedTokenIds.has(payload.jti)) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function extractBearerToken(req: ExpressRequest): string | null {
+  const auth = req.headers.authorization;
+  if (!auth || !auth.startsWith('Bearer ')) return null;
+  return auth.slice(7).trim() || null;
+}
+
+function requireAdminAuth(req: ExpressRequest, res: ExpressResponse, next: NextFunction): void {
+  const token = extractBearerToken(req);
+  if (!token) {
+    res.status(401).json({ error: 'Acceso no autorizado. Inicia sesión en /admin.' });
+    return;
+  }
+  const payload = verifyAdminToken(token);
+  if (!payload) {
+    res.status(401).json({ error: 'Sesión expirada o inválida. Vuelve a iniciar sesión.' });
+    return;
+  }
+  (req as ExpressRequest & { adminUser?: AdminTokenPayload }).adminUser = payload;
+  next();
+}
+
+function isPrivateOrBlockedIp(ip: string): boolean {
+  const normalized = ip.replace(/^::ffff:/i, '');
+  if (net.isIPv4(normalized)) {
+    const parts = normalized.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true; // Link-local / cloud metadata
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    return false;
+  }
+  if (net.isIPv6(normalized)) {
+    const lower = normalized.toLowerCase();
+    if (lower === '::1' || lower === '::') return true;
+    if (lower.startsWith('fc') || lower.startsWith('fd')) return true; // Unique local
+    if (lower.startsWith('fe80')) return true; // Link-local
+    return false;
+  }
+  return true;
+}
+
+async function assertSafeExternalUrl(rawUrl: string): Promise<URL> {
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('UNSAFE_PROTOCOL');
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    throw new Error('BLOCKED_HOST');
+  }
+
+  if (net.isIP(host)) {
+    if (isPrivateOrBlockedIp(host)) {
+      throw new Error('BLOCKED_IP');
+    }
+    return parsed;
+  }
+
+  const records = await dns.promises.lookup(host, { all: true });
+  if (!records.length || records.some((r) => isPrivateOrBlockedIp(r.address))) {
+    throw new Error('BLOCKED_IP');
+  }
+  return parsed;
+}
 
 interface ExtractedSupplierProduct {
   name: string;
@@ -124,26 +322,52 @@ function slugToTitle(urlStr: string): string {
 }
 
 async function fetchWithTimeout(url: string, timeoutMs = 6500): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'es-MX,es;q=0.9,en;q=0.8',
-      },
-      redirect: 'follow',
-    });
-  } finally {
-    clearTimeout(timer);
+  let currentUrl = url;
+  for (let hop = 0; hop < 3; hop += 1) {
+    await assertSafeExternalUrl(currentUrl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(currentUrl, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'es-MX,es;q=0.9,en;q=0.8',
+        },
+        redirect: 'manual',
+      });
+      if (resp.status >= 300 && resp.status < 400) {
+        const location = resp.headers.get('location');
+        if (!location) return resp;
+        currentUrl = new URL(location, currentUrl).toString();
+        continue;
+      }
+      return resp;
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  throw new Error('TOO_MANY_REDIRECTS');
 }
 
 async function scrapeSupplierUrl(rawUrl: string): Promise<ExtractedSupplierProduct> {
   const parsedUrl = new URL(rawUrl);
+  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+    throw new Error('UNSAFE_PROTOCOL');
+  }
+
+  // Validate host upfront before any network attempt; reject blocked private/loopback targets
+  try {
+    await assertSafeExternalUrl(rawUrl);
+  } catch (err: any) {
+    if (err?.message === 'BLOCKED_HOST' || err?.message === 'BLOCKED_IP' || err?.message === 'UNSAFE_PROTOCOL') {
+      throw err;
+    }
+    // DNS lookup failure for offline/sample domain falls through to slug fallback below
+  }
+
   const platform = detectPlatform(rawUrl);
 
   // 1. Try Shopify JSON API directly if URL looks like a Shopify product path
@@ -184,7 +408,8 @@ async function scrapeSupplierUrl(rawUrl: string): Promise<ExtractedSupplierProdu
           }
         }
       }
-    } catch {
+    } catch (err: any) {
+      if (err?.message === 'BLOCKED_HOST' || err?.message === 'BLOCKED_IP') throw err;
       // Fall through to HTML scraping
     }
   }
@@ -251,7 +476,8 @@ async function scrapeSupplierUrl(rawUrl: string): Promise<ExtractedSupplierProdu
         };
       }
     }
-  } catch {
+  } catch (err: any) {
+    if (err?.message === 'BLOCKED_HOST' || err?.message === 'BLOCKED_IP') throw err;
     // Site blocked automated request or timed out
   }
 
@@ -281,9 +507,122 @@ async function scrapeSupplierUrl(rawUrl: string): Promise<ExtractedSupplierProdu
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '2mb' }));
 
-  app.post('/api/import-supplier', async (req, res) => {
+  // --- Admin Auth Endpoints ---
+  app.get('/api/admin/auth-status', (req, res) => {
+    const envCfg = getEnvAdminConfig();
+    const needsSetup = !envCfg.configured && claimedAdminCredential === null;
+    const token = extractBearerToken(req);
+    const session = token ? verifyAdminToken(token) : null;
+
+    res.json({
+      needsSetup,
+      authenticated: Boolean(session),
+      username: session?.sub || null,
+    });
+  });
+
+  app.post('/api/admin/setup', (req, res) => {
+    const envCfg = getEnvAdminConfig();
+    if (envCfg.configured || claimedAdminCredential !== null) {
+      res.status(409).json({
+        error: 'El acceso de administrador ya está configurado. Inicia sesión con tus credenciales.',
+      });
+      return;
+    }
+
+    const { username, password } = req.body || {};
+    if (typeof username !== 'string' || typeof password !== 'string') {
+      res.status(400).json({ error: 'Ingresa usuario y contraseña válidos.' });
+      return;
+    }
+
+    const cleanUser = username.trim();
+    if (cleanUser.length < 3 || cleanUser.length > 40) {
+      res.status(400).json({ error: 'El usuario debe tener entre 3 y 40 caracteres.' });
+      return;
+    }
+    if (password.length < 8 || password.length > 128) {
+      res.status(400).json({ error: 'La contraseña debe tener al menos 8 caracteres.' });
+      return;
+    }
+
+    const { salt, hash } = hashPasswordScrypt(password);
+    claimedAdminCredential = { username: cleanUser, salt, hash };
+    const token = signAdminToken(cleanUser);
+
+    res.status(201).json({
+      token,
+      username: cleanUser,
+    });
+  });
+
+  app.post('/api/admin/login', (req, res) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkRateLimit(clientIp)) {
+      res.status(429).json({
+        error: 'Demasiados intentos fallidos. Espera unos minutos antes de volver a intentar.',
+      });
+      return;
+    }
+
+    const { username, password } = req.body || {};
+    if (typeof username !== 'string' || typeof password !== 'string') {
+      res.status(400).json({ error: 'Usuario y contraseña requeridos.' });
+      return;
+    }
+
+    const cleanUser = username.trim();
+    const envCfg = getEnvAdminConfig();
+
+    if (!envCfg.configured && claimedAdminCredential === null) {
+      res.status(409).json({
+        error: 'Aún no se ha configurado la cuenta de administrador.',
+      });
+      return;
+    }
+
+    let valid = false;
+    let verifiedUsername = cleanUser;
+
+    if (envCfg.configured) {
+      // Configured environment credentials always override any fallback claim
+      valid =
+        safeEqualStrings(cleanUser, envCfg.username) &&
+        safeEqualStrings(password, envCfg.password);
+      verifiedUsername = envCfg.username;
+    } else if (claimedAdminCredential) {
+      valid =
+        safeEqualStrings(cleanUser, claimedAdminCredential.username) &&
+        verifyScryptPassword(password, claimedAdminCredential);
+      verifiedUsername = claimedAdminCredential.username;
+    }
+
+    if (!valid) {
+      res.status(401).json({ error: 'Usuario o contraseña incorrectos.' });
+      return;
+    }
+
+    resetRateLimit(clientIp);
+    const token = signAdminToken(verifiedUsername);
+    res.json({ token, username: verifiedUsername });
+  });
+
+  app.post('/api/admin/logout', (req, res) => {
+    const token = extractBearerToken(req);
+    if (token) {
+      const payload = verifyAdminToken(token);
+      if (payload) {
+        revokedTokenIds.add(payload.jti);
+      }
+    }
+    res.json({ ok: true });
+  });
+
+  // --- Protected Supplier Importer & Sync Endpoints ---
+  app.post('/api/import-supplier', requireAdminAuth, async (req, res) => {
     const { url } = req.body || {};
     if (!url || typeof url !== 'string') {
       res.status(400).json({ error: 'Ingresa una URL válida de tu proveedor.' });
@@ -309,11 +648,19 @@ async function startServer() {
       return;
     }
 
-    const extracted = await scrapeSupplierUrl(normalizedUrl);
-    res.json(extracted);
+    try {
+      const extracted = await scrapeSupplierUrl(normalizedUrl);
+      res.json(extracted);
+    } catch (err: any) {
+      if (err?.message === 'BLOCKED_HOST' || err?.message === 'BLOCKED_IP' || err?.message === 'UNSAFE_PROTOCOL') {
+        res.status(400).json({ error: 'La URL ingresada no está permitida por seguridad.' });
+        return;
+      }
+      res.status(502).json({ error: 'No se pudo consultar el enlace del proveedor.' });
+    }
   });
 
-  app.post('/api/sync-supplier-links', async (req, res) => {
+  app.post('/api/sync-supplier-links', requireAdminAuth, async (req, res) => {
     const { items } = req.body || {};
     if (!Array.isArray(items)) {
       res.status(400).json({ error: 'Lista de productos inválida.' });

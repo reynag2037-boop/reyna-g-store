@@ -4,7 +4,6 @@ import {
   ShoppingBag,
   SlidersHorizontal,
   Zap,
-  Shield,
   X,
   Bell,
   Truck,
@@ -19,7 +18,7 @@ import { CartItem, Product, ProductColor, StoreCategory, SyncAlert } from './typ
 import { ProductCard } from './components/ProductCard';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { CartDrawer } from './components/CartDrawer';
-import { AdminImporterModal } from './components/AdminImporterModal';
+import { AdminPortal } from './components/AdminPortal';
 
 const STORAGE_PRODUCTS_KEY = 'reynag_products_v1';
 const STORAGE_CART_KEY = 'reynag_cart_v1';
@@ -96,16 +95,35 @@ export default function App() {
   const [showFiltersMobile, setShowFiltersMobile] = useState(false);
   const [showcaseTab, setShowcaseTab] = useState<'bestsellers' | 'new'>('bestsellers');
 
+  // Private /admin route detection (SPA routing)
+  const [pathname, setPathname] = useState<string>(() => window.location.pathname);
+  const [adminAuthToken, setAdminAuthToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setPathname(window.location.pathname);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const isAdminRoute = pathname === '/admin' || pathname.startsWith('/admin/');
+
+  const navigateToStorefront = useCallback(() => {
+    window.history.pushState({}, '', '/');
+    setPathname('/');
+    setAdminAuthToken(null);
+  }, []);
+
   // Modals & Drawers
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [isCartOpen, setIsCartOpen] = useState(false);
-  const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Flash Sale Countdown (starts at 04h 42m 19s)
   const [flashSeconds, setFlashSeconds] = useState(4 * 3600 + 42 * 60 + 19);
 
-  // 3-Hour Auto Supplier Sync Countdown
+  // 3-Hour Auto Supplier Sync Countdown (active only inside authenticated /admin)
   const [secondsToNextSync, setSecondsToNextSync] = useState(THREE_HOURS_SEC);
   const [syncing, setSyncing] = useState(false);
 
@@ -149,103 +167,113 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
-  // Run supplier link verification against server
-  const runSupplierSync = useCallback(async () => {
-    const linked = products.filter((p) => p.supplierMeta?.autoSyncEnabled);
-    if (linked.length === 0) {
-      setSecondsToNextSync(THREE_HOURS_SEC);
-      return;
-    }
+  // Run supplier link verification against server (requires authenticated admin Bearer token)
+  const runSupplierSync = useCallback(
+    async (tokenOverride?: string) => {
+      const token = tokenOverride ?? adminAuthToken;
+      if (!token) return;
 
-    setSyncing(true);
-    try {
-      const resp = await fetch('/api/sync-supplier-links', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          items: linked.map((p) => ({
-            id: p.id,
-            supplierUrl: p.supplierMeta!.sourceUrl,
-            supplierBasePrice: p.supplierMeta!.supplierBasePrice,
-            inStock: p.inStock,
-          })),
-        }),
-      });
-
-      if (resp.ok) {
-        const data = await resp.json();
-        const updates: Array<{
-          id: string;
-          checked: boolean;
-          changed: boolean;
-          newSupplierPrice?: number;
-          newInStock?: boolean;
-        }> = data.updates || [];
-
-        const newAlerts: SyncAlert[] = [];
-        setProducts((prev) =>
-          prev.map((prod) => {
-            const upd = updates.find((u) => u.id === prod.id);
-            if (!upd || !upd.checked || !prod.supplierMeta) return prod;
-
-            const nextBase = upd.newSupplierPrice ?? prod.supplierMeta.supplierBasePrice;
-            const nextStock = upd.newInStock ?? prod.inStock;
-            const nextStorePrice = Math.round(nextBase * (1 + prod.supplierMeta.profitMarginPct / 100));
-
-            if (upd.changed) {
-              const msgs: string[] = [];
-              if (nextBase !== prod.supplierMeta.supplierBasePrice) {
-                msgs.push(
-                  `Precio proveedor $${prod.supplierMeta.supplierBasePrice} → $${nextBase} (Tienda: $${nextStorePrice})`
-                );
-              }
-              if (nextStock !== prod.inStock) {
-                msgs.push(nextStock ? 'Stock repuesto' : 'Marcado como Agotado');
-              }
-              newAlerts.push({
-                id: `al-${Date.now()}-${prod.id}`,
-                productId: prod.id,
-                productName: prod.name,
-                timestamp: new Date().toISOString(),
-                type: nextStock !== prod.inStock ? 'stock' : 'price',
-                message: msgs.join(' · '),
-              });
-            }
-
-            return {
-              ...prod,
-              price: nextStorePrice,
-              oldPrice:
-                prod.discount > 0
-                  ? Math.round(nextStorePrice / (1 - prod.discount / 100))
-                  : nextStorePrice,
-              inStock: nextStock,
-              supplierMeta: {
-                ...prod.supplierMeta,
-                supplierBasePrice: nextBase,
-                lastCheckedAt: new Date().toISOString(),
-              },
-            };
-          })
-        );
-
-        if (newAlerts.length > 0) {
-          setSyncAlerts((prev) => [...newAlerts, ...prev].slice(0, 30));
-          showToast(`Aviso Proveedor: ${newAlerts.length} producto(s) actualizados automáticamente.`);
-        } else {
-          showToast('Sincronización completada: todos los links están al día.');
-        }
+      const linked = products.filter((p) => p.supplierMeta?.autoSyncEnabled);
+      if (linked.length === 0) {
+        setSecondsToNextSync(THREE_HOURS_SEC);
+        return;
       }
-    } catch {
-      showToast('No se pudo conectar al verificador de enlaces.');
-    } finally {
-      setSyncing(false);
-      setSecondsToNextSync(THREE_HOURS_SEC);
-    }
-  }, [products, showToast]);
 
-  // 3-Hour Auto Sync Countdown Timer
+      setSyncing(true);
+      try {
+        const resp = await fetch('/api/sync-supplier-links', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            items: linked.map((p) => ({
+              id: p.id,
+              supplierUrl: p.supplierMeta!.sourceUrl,
+              supplierBasePrice: p.supplierMeta!.supplierBasePrice,
+              inStock: p.inStock,
+            })),
+          }),
+        });
+
+        if (resp.ok) {
+          const data = await resp.json();
+          const updates: Array<{
+            id: string;
+            checked: boolean;
+            changed: boolean;
+            newSupplierPrice?: number;
+            newInStock?: boolean;
+          }> = data.updates || [];
+
+          const newAlerts: SyncAlert[] = [];
+          setProducts((prev) =>
+            prev.map((prod) => {
+              const upd = updates.find((u) => u.id === prod.id);
+              if (!upd || !upd.checked || !prod.supplierMeta) return prod;
+
+              const nextBase = upd.newSupplierPrice ?? prod.supplierMeta.supplierBasePrice;
+              const nextStock = upd.newInStock ?? prod.inStock;
+              const nextStorePrice = Math.round(nextBase * (1 + prod.supplierMeta.profitMarginPct / 100));
+
+              if (upd.changed) {
+                const msgs: string[] = [];
+                if (nextBase !== prod.supplierMeta.supplierBasePrice) {
+                  msgs.push(
+                    `Precio proveedor $${prod.supplierMeta.supplierBasePrice} → $${nextBase} (Tienda: $${nextStorePrice})`
+                  );
+                }
+                if (nextStock !== prod.inStock) {
+                  msgs.push(nextStock ? 'Stock repuesto' : 'Marcado como Agotado');
+                }
+                newAlerts.push({
+                  id: `al-${Date.now()}-${prod.id}`,
+                  productId: prod.id,
+                  productName: prod.name,
+                  timestamp: new Date().toISOString(),
+                  type: nextStock !== prod.inStock ? 'stock' : 'price',
+                  message: msgs.join(' · '),
+                });
+              }
+
+              return {
+                ...prod,
+                price: nextStorePrice,
+                oldPrice:
+                  prod.discount > 0
+                    ? Math.round(nextStorePrice / (1 - prod.discount / 100))
+                    : nextStorePrice,
+                inStock: nextStock,
+                supplierMeta: {
+                  ...prod.supplierMeta,
+                  supplierBasePrice: nextBase,
+                  lastCheckedAt: new Date().toISOString(),
+                },
+              };
+            })
+          );
+
+          if (newAlerts.length > 0) {
+            setSyncAlerts((prev) => [...newAlerts, ...prev].slice(0, 30));
+            showToast(`Aviso Proveedor: ${newAlerts.length} producto(s) actualizados automáticamente.`);
+          } else {
+            showToast('Sincronización completada: todos los links están al día.');
+          }
+        }
+      } catch {
+        showToast('No se pudo conectar al verificador de enlaces.');
+      } finally {
+        setSyncing(false);
+        setSecondsToNextSync(THREE_HOURS_SEC);
+      }
+    },
+    [adminAuthToken, products, showToast]
+  );
+
+  // 3-Hour Auto Sync Countdown Timer (only runs when authenticated inside /admin)
   useEffect(() => {
+    if (!isAdminRoute || !adminAuthToken) return;
     const interval = setInterval(() => {
       setSecondsToNextSync((prev) => {
         if (prev <= 1) {
@@ -256,7 +284,7 @@ export default function App() {
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [runSupplierSync]);
+  }, [isAdminRoute, adminAuthToken, runSupplierSync]);
 
   const handleSimulateSupplierChange = (productId: string) => {
     const target = products.find((p) => p.id === productId);
@@ -413,6 +441,45 @@ export default function App() {
   const flashM = String(Math.floor((flashSeconds % 3600) / 60)).padStart(2, '0');
   const flashS = String(flashSeconds % 60).padStart(2, '0');
 
+  // Render Private Admin Portal exclusively when accessed via /admin
+  if (isAdminRoute) {
+    return (
+      <>
+        <AdminPortal
+          products={products}
+          onPublishProduct={(newProd) => {
+            setProducts((prev) => [newProd, ...prev]);
+            showToast(`Publicado en REYNA G: ${newProd.name}`);
+          }}
+          onUpdateProduct={(updatedProd) => {
+            setProducts((prev) =>
+              prev.map((p) => (p.id === updatedProd.id ? updatedProd : p))
+            );
+            showToast(`Actualizado: ${updatedProd.name}`);
+          }}
+          onDeleteProduct={(id) => {
+            setProducts((prev) => prev.filter((p) => p.id !== id));
+            showToast('Producto eliminado del catálogo.');
+          }}
+          onManualSyncNow={runSupplierSync}
+          onSimulateSupplierChange={handleSimulateSupplierChange}
+          onAuthTokenChange={setAdminAuthToken}
+          onNavigateStorefront={navigateToStorefront}
+          syncing={syncing}
+          secondsToNextSync={secondsToNextSync}
+          syncAlerts={syncAlerts}
+        />
+
+        {toastMessage && (
+          <div className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 bg-black px-4 py-2.5 text-xs font-semibold text-white shadow-lg">
+            <Bell className="h-3.5 w-3.5 text-red-400" />
+            <span>{toastMessage}</span>
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-white text-zinc-900">
       {/* Slim Black Top Promo Bar */}
@@ -467,23 +534,8 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right Action Controls */}
+          {/* Right Action Controls (Public Storefront Only) */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => setIsAdminOpen(true)}
-              className="relative flex h-10 items-center gap-1.5 border border-zinc-300 px-3 text-xs font-bold text-zinc-900 hover:border-black whitespace-nowrap"
-            >
-              <Shield className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Admin Proveedores</span>
-              <span className="sm:hidden">Admin</span>
-              {syncAlerts.length > 0 && (
-                <span className="ml-0.5 flex h-4 min-w-4 items-center justify-center bg-[#E60023] px-1 text-[10px] font-bold text-white tabular-nums">
-                  {syncAlerts.length}
-                </span>
-              )}
-            </button>
-
             <button
               type="button"
               onClick={() => setIsCartOpen(true)}
@@ -895,9 +947,6 @@ export default function App() {
             <button type="button" onClick={() => setIsCartOpen(true)} className="hover:text-black hover:underline">
               Mi Bolsa ({totalCartItems})
             </button>
-            <button type="button" onClick={() => setIsAdminOpen(true)} className="hover:text-black hover:underline">
-              Panel Admin & Proveedores
-            </button>
           </div>
         </div>
       </footer>
@@ -925,26 +974,6 @@ export default function App() {
         onUpdateQty={handleUpdateQty}
         onRemoveItem={handleRemoveCartItem}
         onClearCart={() => setCart([])}
-      />
-
-      {/* Admin Supplier Importer & 3-Hour Sync Modal */}
-      <AdminImporterModal
-        isOpen={isAdminOpen}
-        onClose={() => setIsAdminOpen(false)}
-        products={products}
-        onPublishProduct={(newProd) => {
-          setProducts((prev) => [newProd, ...prev]);
-          showToast(`Publicado en REYNA G: ${newProd.name}`);
-        }}
-        onDeleteProduct={(id) => {
-          setProducts((prev) => prev.filter((p) => p.id !== id));
-          showToast('Producto eliminado del catálogo.');
-        }}
-        onManualSyncNow={runSupplierSync}
-        onSimulateSupplierChange={handleSimulateSupplierChange}
-        syncing={syncing}
-        secondsToNextSync={secondsToNextSync}
-        syncAlerts={syncAlerts}
       />
     </div>
   );
