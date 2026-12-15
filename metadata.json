@@ -1,0 +1,6 @@
+{
+  "name": "REYNA G",
+  "description": "Tienda online oficial REYNA G — Moda contemporánea, vestidos, blusas, pantalones, conjuntos, zapatos y accesorios.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
