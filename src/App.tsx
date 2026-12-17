@@ -62,7 +62,9 @@ export default function App() {
   // Real-time Firestore state (zero localStorage)
   const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
-  const [firestoreRulesMissing, setFirestoreRulesMissing] = useState(false);
+  const [settingsRulesBlocked, setSettingsRulesBlocked] = useState(false);
+  const [productsRulesBlocked, setProductsRulesBlocked] = useState(false);
+  const firestoreRulesMissing = settingsRulesBlocked || productsRulesBlocked;
   const [cart, setCart] = useState<CartItem[]>([]);
 
   // Storefront UI state
@@ -98,10 +100,10 @@ export default function App() {
   useEffect(() => {
     const unsubSettings = subscribeToStoreSettings((settings, blocked) => {
       setStoreSettings(settings);
-      if (blocked !== undefined) setFirestoreRulesMissing(blocked);
+      setSettingsRulesBlocked(Boolean(blocked));
     });
     const unsubProducts = subscribeToProducts((list, fromFirestore, blocked) => {
-      if (blocked !== undefined && blocked) setFirestoreRulesMissing(true);
+      setProductsRulesBlocked(Boolean(blocked));
       if (fromFirestore && list.length === 0 && !isAdminRoute) {
         // Keep storefront graceful until admin seeds or adds first product
         setProducts(INITIAL_PRODUCTS);

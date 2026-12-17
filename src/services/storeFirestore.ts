@@ -111,18 +111,73 @@ export function subscribeToOrders(
   );
 }
 
+function sanitizeProductPayload(product: Product, nowIso: string): Product {
+  const rawPrice = Number(product.price);
+  const price = Number.isFinite(rawPrice) ? Math.max(0, Math.round(rawPrice)) : 0;
+  const rawOldPrice = Number(product.oldPrice);
+  const oldPrice = Number.isFinite(rawOldPrice) ? Math.max(price, Math.round(rawOldPrice)) : price;
+  const discount =
+    oldPrice > price ? Math.round(((oldPrice - price) / oldPrice) * 100) : Math.max(0, Math.round(Number(product.discount) || 0));
+  const rawStock = Number(product.stock);
+  const stock = Number.isFinite(rawStock) ? Math.max(0, Math.round(rawStock)) : 0;
+
+  return {
+    id: String(product.id).trim(),
+    sku: String(product.sku || `RG-${Date.now()}`).trim().slice(0, 64),
+    name: String(product.name || 'Producto REYNA G').trim().slice(0, 160),
+    brand: String(product.brand || 'REYNA G').trim().slice(0, 60),
+    category: product.category,
+    subcategory: product.subcategory || 'Vestidos',
+    description: String(product.description || '').trim().slice(0, 1200),
+    price,
+    oldPrice,
+    discount,
+    stock,
+    inStock: stock > 0 && product.inStock !== false,
+    rating: Number.isFinite(Number(product.rating)) ? Number(product.rating) : 4.9,
+    reviewsCount: Number.isFinite(Number(product.reviewsCount)) ? Math.max(0, Math.round(Number(product.reviewsCount))) : 0,
+    soldLabel: String(product.soldLabel || 'Nuevo ingreso').slice(0, 40),
+    sizes: Array.isArray(product.sizes) && product.sizes.length ? product.sizes.slice(0, 12) : ['XS', 'S', 'M', 'L', 'XL'],
+    colors:
+      Array.isArray(product.colors) && product.colors.length
+        ? product.colors.slice(0, 12).map((c) => ({
+            name: String(c?.name || 'Negro'),
+            hex: String(c?.hex || '#18181B'),
+          }))
+        : [{ name: 'Negro', hex: '#18181B' }],
+    images: Array.isArray(product.images) ? product.images.filter((img) => typeof img === 'string').slice(0, 10) : [],
+    garmentType: product.garmentType || 'dress',
+    isFlashSale: Boolean(product.isFlashSale),
+    isBestSeller: Boolean(product.isBestSeller),
+    isNew: Boolean(product.isNew),
+    updatedAt: nowIso,
+  };
+}
+
+function sanitizeStoreSettingsPayload(settings: StoreSettings, nowIso: string): StoreSettings {
+  const hexRegex = /^#[0-9a-fA-F]{6}$/;
+  const rawThreshold = Number(settings.freeShippingThreshold);
+  return {
+    storeName: String(settings.storeName || 'REYNA G').trim().slice(0, 60) || 'REYNA G',
+    promoBarText: String(settings.promoBarText || '').slice(0, 180),
+    bannerBadge: String(settings.bannerBadge || '').slice(0, 40),
+    bannerTitle: String(settings.bannerTitle || '').slice(0, 120),
+    bannerSubtitle: String(settings.bannerSubtitle || '').slice(0, 240),
+    bannerImage: String(settings.bannerImage || '').slice(0, 500),
+    primaryColor: hexRegex.test(settings.primaryColor) ? settings.primaryColor : '#111111',
+    accentColor: hexRegex.test(settings.accentColor) ? settings.accentColor : '#E60023',
+    whatsappNumber: String(settings.whatsappNumber || '').slice(0, 30),
+    freeShippingThreshold: Number.isFinite(rawThreshold) ? Math.max(0, Math.round(rawThreshold)) : 1500,
+    updatedAt: nowIso,
+  };
+}
+
 export async function saveProductToFirestore(product: Product): Promise<void> {
   if (!db) throw new Error('Firebase no está configurado.');
   const path = `products/${product.id}`;
   try {
-    const cleanStock = Math.max(0, Math.round(product.stock));
-    const payload: Product = {
-      ...product,
-      stock: cleanStock,
-      inStock: cleanStock > 0 && product.inStock,
-      updatedAt: new Date().toISOString(),
-    };
-    await setDoc(doc(db, 'products', product.id), payload);
+    const payload = sanitizeProductPayload(product, new Date().toISOString());
+    await setDoc(doc(db, 'products', payload.id), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -156,21 +211,24 @@ export async function deleteProductFromFirestore(productId: string): Promise<voi
 
 export async function seedInitialCatalogToFirestore(products: Product[]): Promise<void> {
   if (!db) throw new Error('Firebase no está configurado.');
+  const now = new Date().toISOString();
+
   try {
     const batch = writeBatch(db);
-    const now = new Date().toISOString();
     for (const p of products) {
-      const ref = doc(db, 'products', p.id);
-      batch.set(ref, {
-        ...p,
-        updatedAt: now,
-      });
+      const payload = sanitizeProductPayload(p, now);
+      batch.set(doc(db, 'products', payload.id), payload);
     }
-    const configRef = doc(db, 'config', 'store');
-    batch.set(configRef, { ...DEFAULT_STORE_SETTINGS, updatedAt: now }, { merge: true });
     await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'products');
+  }
+
+  try {
+    const configPayload = sanitizeStoreSettingsPayload(DEFAULT_STORE_SETTINGS, now);
+    await setDoc(doc(db, 'config', 'store'), configPayload, { merge: true });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'config/store');
   }
 }
 
@@ -178,10 +236,8 @@ export async function saveStoreSettingsToFirestore(settings: StoreSettings): Pro
   if (!db) throw new Error('Firebase no está configurado.');
   const path = 'config/store';
   try {
-    await setDoc(doc(db, 'config', 'store'), {
-      ...settings,
-      updatedAt: new Date().toISOString(),
-    });
+    const payload = sanitizeStoreSettingsPayload(settings, new Date().toISOString());
+    await setDoc(doc(db, 'config', 'store'), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }

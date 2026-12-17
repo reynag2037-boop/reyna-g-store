@@ -28,7 +28,6 @@ import {
   seedInitialCatalogToFirestore,
   subscribeToOrders,
   updateOrderStatusInFirestore,
-  updateProductInFirestore,
 } from '../services/storeFirestore';
 import {
   GarmentType,
@@ -103,6 +102,25 @@ function mapAuthError(err: unknown): string {
   return 'No se pudo iniciar sesión. Verifica tu configuración de Firebase y tus credenciales.';
 }
 
+function formatAdminFirestoreError(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  try {
+    const parsed = JSON.parse(raw) as {
+      error?: string;
+      path?: string;
+      authInfo?: { email?: string | null };
+    };
+    if (parsed && parsed.error) {
+      const emailPart = parsed.authInfo?.email ? ` (sesión: ${parsed.authInfo.email})` : '';
+      const pathPart = parsed.path ? ` en "${parsed.path}"` : '';
+      return `${parsed.error}${pathPart}${emailPart}. Verifica las reglas publicadas en Firebase Console para "${FIREBASE_CONFIG.projectId}" (base de datos "(default)").`;
+    }
+  } catch {
+    // Plain error string
+  }
+  return raw || fallback;
+}
+
 export const AdminPortal: React.FC<AdminPortalProps> = ({
   products,
   storeSettings,
@@ -130,7 +148,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [productForm, setProductForm] = useState({ ...EMPTY_FORM });
   const [savingProduct, setSavingProduct] = useState(false);
   const [seeding, setSeeding] = useState(false);
-  const [productFeedback, setProductFeedback] = useState<string | null>(null);
+  const [productFeedback, setProductFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Section 2: Pedidos
   const [orders, setOrders] = useState<OrderRecord[]>([]);
@@ -139,7 +157,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   // Section 3: Configuración
   const [configDraft, setConfigDraft] = useState<StoreSettings>(storeSettings);
   const [savingConfig, setSavingConfig] = useState(false);
-  const [configMessage, setConfigMessage] = useState<string | null>(null);
+  const [configMessage, setConfigMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
     setConfigDraft(storeSettings);
@@ -258,10 +276,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     setSavingProduct(true);
     setProductFeedback(null);
     try {
-      const price = Math.max(1, Math.round(Number(productForm.price)));
-      const oldPrice = Math.max(price, Math.round(Number(productForm.oldPrice)));
+      const rawPrice = Number(productForm.price);
+      const price = Number.isFinite(rawPrice) ? Math.max(1, Math.round(rawPrice)) : 1;
+      const rawOldPrice = Number(productForm.oldPrice);
+      const oldPrice = Number.isFinite(rawOldPrice) ? Math.max(price, Math.round(rawOldPrice)) : price;
       const discount = oldPrice > price ? Math.round(((oldPrice - price) / oldPrice) * 100) : 0;
-      const stock = Math.max(0, Math.round(Number(productForm.stock)));
+      const rawStock = Number(productForm.stock);
+      const stock = Number.isFinite(rawStock) ? Math.max(0, Math.round(rawStock)) : 0;
       const images = productForm.imageUrl
         .split('\n')
         .map((s) => s.trim())
@@ -300,11 +321,15 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
       await saveProductToFirestore(payload);
       setProductModalOpen(false);
-      setProductFeedback(`Producto "${payload.name}" guardado en Firebase en tiempo real.`);
+      setProductFeedback({
+        type: 'success',
+        text: `Producto "${payload.name}" guardado en Firebase en tiempo real.`,
+      });
     } catch (err) {
-      setProductFeedback(
-        err instanceof Error ? err.message : 'Error guardando el producto en Firebase.'
-      );
+      setProductFeedback({
+        type: 'error',
+        text: formatAdminFirestoreError(err, 'Error guardando el producto en Firebase.'),
+      });
     } finally {
       setSavingProduct(false);
     }
@@ -315,21 +340,24 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
   const setQuickField = (p: Product, field: 'price' | 'oldPrice' | 'stock', val: number) => {
     const curr = getQuickRow(p);
+    const safeVal = Number.isFinite(val) ? Math.max(0, Math.round(val)) : 0;
     setQuickEdits((prev) => ({
       ...prev,
-      [p.id]: { ...curr, [field]: Math.max(0, Math.round(val)) },
+      [p.id]: { ...curr, [field]: safeVal },
     }));
   };
 
   const handleSaveQuickRow = async (p: Product) => {
     const row = getQuickRow(p);
-    const price = Math.max(1, row.price);
-    const oldPrice = Math.max(price, row.oldPrice);
+    const price = Math.max(1, Number.isFinite(row.price) ? row.price : p.price);
+    const oldPrice = Math.max(price, Number.isFinite(row.oldPrice) ? row.oldPrice : p.oldPrice);
     const discount = oldPrice > price ? Math.round(((oldPrice - price) / oldPrice) * 100) : 0;
-    const stock = Math.max(0, row.stock);
+    const stock = Math.max(0, Number.isFinite(row.stock) ? row.stock : p.stock);
+    setProductFeedback(null);
 
     try {
-      await updateProductInFirestore(p.id, {
+      await saveProductToFirestore({
+        ...p,
         price,
         oldPrice,
         discount,
@@ -344,18 +372,23 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       setSavedRowId(p.id);
       setTimeout(() => setSavedRowId((curr) => (curr === p.id ? null : curr)), 1600);
     } catch (err) {
-      setProductFeedback(
-        err instanceof Error ? err.message : 'Error al actualizar precio/stock.'
-      );
+      setProductFeedback({
+        type: 'error',
+        text: formatAdminFirestoreError(err, 'Error al actualizar precio/stock.'),
+      });
     }
   };
 
   const handleDeleteProduct = async (p: Product) => {
+    setProductFeedback(null);
     try {
       await deleteProductFromFirestore(p.id);
-      setProductFeedback(`"${p.name}" eliminado de Firebase.`);
+      setProductFeedback({ type: 'success', text: `"${p.name}" eliminado de Firebase.` });
     } catch (err) {
-      setProductFeedback(err instanceof Error ? err.message : 'Error al borrar producto.');
+      setProductFeedback({
+        type: 'error',
+        text: formatAdminFirestoreError(err, 'Error al borrar producto.'),
+      });
     }
   };
 
@@ -364,9 +397,15 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     setProductFeedback(null);
     try {
       await seedInitialCatalogToFirestore(INITIAL_PRODUCTS);
-      setProductFeedback('¡Catálogo de 24 productos cargado en Firebase Firestore!');
+      setProductFeedback({
+        type: 'success',
+        text: '¡Catálogo de 24 productos cargado en Firebase Firestore!',
+      });
     } catch (err) {
-      setProductFeedback(err instanceof Error ? err.message : 'No se pudo cargar el catálogo inicial.');
+      setProductFeedback({
+        type: 'error',
+        text: formatAdminFirestoreError(err, 'No se pudo cargar el catálogo inicial.'),
+      });
     } finally {
       setSeeding(false);
     }
@@ -381,11 +420,15 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         ...configDraft,
         freeShippingThreshold: Math.max(0, Number(configDraft.freeShippingThreshold) || 1500),
       });
-      setConfigMessage('Configuración guardada en Firebase. Todas las tiendas abiertas se actualizaron en vivo.');
+      setConfigMessage({
+        type: 'success',
+        text: 'Configuración guardada en Firebase. Todas las tiendas abiertas se actualizaron en vivo.',
+      });
     } catch (err) {
-      setConfigMessage(
-        err instanceof Error ? err.message : 'No se pudo guardar la configuración en Firebase.'
-      );
+      setConfigMessage({
+        type: 'error',
+        text: formatAdminFirestoreError(err, 'No se pudo guardar la configuración en Firebase.'),
+      });
     } finally {
       setSavingConfig(false);
     }
@@ -660,9 +703,19 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             </div>
 
             {productFeedback && (
-              <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                <span>{productFeedback}</span>
+              <div
+                className={`flex items-start gap-2 border px-4 py-3 text-xs font-medium ${
+                  productFeedback.type === 'error'
+                    ? 'border-red-200 bg-red-50 text-[#E60023]'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                }`}
+              >
+                {productFeedback.type === 'error' ? (
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                )}
+                <span>{productFeedback.text}</span>
               </div>
             )}
 
@@ -1041,9 +1094,19 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             </div>
 
             {configMessage && (
-              <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                <span>{configMessage}</span>
+              <div
+                className={`flex items-start gap-2 border px-4 py-3 text-xs font-medium ${
+                  configMessage.type === 'error'
+                    ? 'border-red-200 bg-red-50 text-[#E60023]'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                }`}
+              >
+                {configMessage.type === 'error' ? (
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                )}
+                <span>{configMessage.text}</span>
               </div>
             )}
 
