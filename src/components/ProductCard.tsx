@@ -5,18 +5,23 @@ import { ProductVisual } from './ProductVisual';
 
 interface ProductCardProps {
   product: Product;
+  accentColor?: string;
   onSelect: (product: Product) => void;
   onQuickAdd: (product: Product, colorIndex: number) => void;
 }
 
-export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect, onQuickAdd }) => {
+export const ProductCard: React.FC<ProductCardProps> = ({
+  product,
+  accentColor = '#E60023',
+  onSelect,
+  onQuickAdd,
+}) => {
   const [selectedColorIdx, setSelectedColorIdx] = useState(0);
   const activeColor = product.colors[selectedColorIdx] || product.colors[0];
+  const isAvailable = product.inStock && product.stock > 0;
 
   return (
-    <article
-      className="group flex flex-col bg-white transition-transform duration-200 hover:-translate-y-0.5"
-    >
+    <article className="group flex flex-col bg-white transition-transform duration-200 hover:-translate-y-0.5">
       <div
         onClick={() => onSelect(product)}
         role="button"
@@ -38,12 +43,15 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect, onQ
         />
 
         {product.discount > 0 && (
-          <span className="absolute left-0 top-2.5 bg-[#E60023] px-2 py-0.5 text-[11px] font-bold tracking-wide text-white tabular-nums">
+          <span
+            className="absolute left-0 top-2.5 px-2 py-0.5 text-[11px] font-bold tracking-wide text-white tabular-nums"
+            style={{ backgroundColor: accentColor }}
+          >
             -{product.discount}%
           </span>
         )}
 
-        {!product.inStock && (
+        {!isAvailable && (
           <div className="absolute inset-0 flex items-center justify-center bg-black/50">
             <span className="bg-black px-3 py-1 text-xs font-bold tracking-wider text-white">
               AGOTADO
@@ -51,7 +59,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect, onQ
           </div>
         )}
 
-        {product.inStock && (
+        {isAvailable && (
           <button
             type="button"
             aria-label={`Agregar ${product.name} al carrito`}
@@ -67,7 +75,6 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect, onQ
       </div>
 
       <div className="flex flex-1 flex-col pt-2.5">
-        {/* Color Swatches */}
         <div className="mb-1.5 flex items-center gap-1.5">
           {product.colors.slice(0, 4).map((color, idx) => (
             <button
@@ -77,19 +84,15 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect, onQ
               title={color.name}
               onClick={() => setSelectedColorIdx(idx)}
               className={`h-3.5 w-3.5 rounded-full border transition-transform ${
-                selectedColorIdx === idx ? 'scale-110 border-black ring-1 ring-black ring-offset-1' : 'border-zinc-300'
+                selectedColorIdx === idx
+                  ? 'scale-110 border-black ring-1 ring-black ring-offset-1'
+                  : 'border-zinc-300'
               }`}
               style={{ backgroundColor: color.hex }}
             />
           ))}
-          {product.supplierMeta && (
-            <span className="ml-auto text-[10px] font-medium text-zinc-400">
-              {product.supplierMeta.platform}
-            </span>
-          )}
         </div>
 
-        {/* Title */}
         <button
           type="button"
           onClick={() => onSelect(product)}
@@ -98,9 +101,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect, onQ
           {product.name}
         </button>
 
-        {/* Price Row (Red price + Strikethrough old price) */}
         <div className="mt-1.5 flex items-baseline gap-2 tabular-nums">
-          <span className="font-display text-base font-bold text-[#E60023]">
+          <span className="font-display text-base font-bold" style={{ color: accentColor }}>
             ${product.price.toLocaleString('es-MX')}
           </span>
           {product.oldPrice > product.price && (
@@ -110,7 +112,6 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onSelect, onQ
           )}
         </div>
 
-        {/* Rating & Sold Count (Clean unboxed metadata) */}
         <div className="mt-1 flex items-center gap-1.5 text-[11px] text-zinc-500 tabular-nums">
           <span className="inline-flex items-center gap-0.5 font-semibold text-zinc-800">
             <Star className="h-3 w-3 fill-amber-400 text-amber-400" />

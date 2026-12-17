@@ -1,576 +1,416 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Lock,
   LogOut,
-  Eye,
-  EyeOff,
-  Link2,
-  RefreshCw,
-  AlertCircle,
-  CheckCircle2,
+  ArrowLeft,
   Plus,
-  Download,
-  Clock,
-  ExternalLink,
   Trash2,
-  TrendingUp,
+  Save,
   Search,
   Package,
-  Check,
-  Store,
-  UserCheck,
+  ShoppingBag,
+  Settings,
+  AlertCircle,
+  CheckCircle2,
+  Edit3,
+  X,
+  Database,
+  MessageCircle,
 } from 'lucide-react';
-import { GarmentType, Product, StoreCategory, SyncAlert } from '../types/store';
-import { ProductVisual } from './ProductVisual';
-import { downloadSingleHtmlStore } from '../utils/exportSingleHtml';
+import { onAuthStateChanged, signInWithEmailAndPassword, signOut, User } from 'firebase/auth';
+import { auth, isFirebaseConfigured } from '../firebase';
+import { ADMIN_EMAIL, FIREBASE_CONFIG } from '../firebaseConfig';
+import { INITIAL_PRODUCTS } from '../data/products';
+import {
+  deleteProductFromFirestore,
+  saveProductToFirestore,
+  saveStoreSettingsToFirestore,
+  seedInitialCatalogToFirestore,
+  subscribeToOrders,
+  updateOrderStatusInFirestore,
+  updateProductInFirestore,
+} from '../services/storeFirestore';
+import {
+  GarmentType,
+  OrderRecord,
+  OrderStatus,
+  Product,
+  StoreCategory,
+  StoreSettings,
+  StoreSubcategory,
+} from '../types/store';
 
 interface AdminPortalProps {
   products: Product[];
-  onPublishProduct: (product: Product) => void;
-  onUpdateProduct: (product: Product) => void;
-  onDeleteProduct: (id: string) => void;
-  onManualSyncNow: (authToken: string) => Promise<void>;
-  onSimulateSupplierChange: (productId: string) => void;
-  onAuthTokenChange: (token: string | null) => void;
-  onNavigateStorefront: () => void;
-  syncing: boolean;
-  secondsToNextSync: number;
-  syncAlerts: SyncAlert[];
-}
-
-interface DraftImported {
-  sourceUrl: string;
-  platform: 'Shopify' | 'Mercado Libre' | 'Amazon' | 'Proveedor';
-  name: string;
-  description: string;
-  supplierPrice: number;
-  profitMarginPct: number;
-  discountBadgePct: number;
-  category: StoreCategory;
-  garmentType: GarmentType;
-  sizes: string[];
-  imagesText: string;
-  inStock: boolean;
-  note?: string;
+  storeSettings: StoreSettings;
+  firestoreRulesMissing?: boolean;
+  onBackToStore: () => void;
 }
 
 const ALL_SIZES = ['XS', 'S', 'M', 'L', 'XL'];
-const INVENTORY_CATEGORIES: Array<'Todo' | StoreCategory> = [
-  'Todo',
-  'Mujer',
-  'Hombre',
-  'Niños',
-  'Zapatos',
-  'Accesorios',
-];
 
-function formatCountdown(totalSec: number): string {
-  const hrs = Math.floor(totalSec / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  const secs = totalSec % 60;
-  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
-
-function isSafeImageUrl(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (/^https?:\/\//i.test(trimmed)) return true;
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
-  return false;
-}
-
-interface InventoryRowEditorProps {
-  product: Product;
-  onSave: (updated: Product) => void;
-  onDelete: (id: string) => void;
-}
-
-const InventoryRowEditor: React.FC<InventoryRowEditorProps> = ({ product, onSave, onDelete }) => {
-  const [price, setPrice] = useState<number>(product.price);
-  const [oldPrice, setOldPrice] = useState<number>(product.oldPrice);
-  const [discount, setDiscount] = useState<number>(product.discount);
-  const [inStock, setInStock] = useState<boolean>(product.inStock);
-  const [savedFlash, setSavedFlash] = useState(false);
-
-  useEffect(() => {
-    setPrice(product.price);
-    setOldPrice(product.oldPrice);
-    setDiscount(product.discount);
-    setInStock(product.inStock);
-  }, [product]);
-
-  const isDirty =
-    price !== product.price ||
-    oldPrice !== product.oldPrice ||
-    discount !== product.discount ||
-    inStock !== product.inStock;
-
-  const handlePriceChange = (val: number) => {
-    const cleanPrice = Math.max(1, val);
-    setPrice(cleanPrice);
-    if (oldPrice > cleanPrice) {
-      setDiscount(Math.round(((oldPrice - cleanPrice) / oldPrice) * 100));
-    } else {
-      setDiscount(0);
-    }
-  };
-
-  const handleOldPriceChange = (val: number) => {
-    const cleanOld = Math.max(1, val);
-    setOldPrice(cleanOld);
-    if (cleanOld > price) {
-      setDiscount(Math.round(((cleanOld - price) / cleanOld) * 100));
-    } else {
-      setDiscount(0);
-    }
-  };
-
-  const handleSave = () => {
-    const normalizedPrice = Math.max(1, Math.round(price));
-    const normalizedOld = Math.max(normalizedPrice, Math.round(oldPrice));
-    const normalizedDiscount =
-      normalizedOld > normalizedPrice
-        ? Math.round(((normalizedOld - normalizedPrice) / normalizedOld) * 100)
-        : 0;
-
-    onSave({
-      ...product,
-      price: normalizedPrice,
-      oldPrice: normalizedOld,
-      discount: normalizedDiscount,
-      inStock,
-    });
-    setSavedFlash(true);
-    setTimeout(() => setSavedFlash(false), 1800);
-  };
-
-  return (
-    <div className="flex flex-col gap-4 border border-zinc-200 bg-white p-4 lg:flex-row lg:items-center lg:justify-between">
-      {/* Product Info */}
-      <div className="flex min-w-0 flex-1 items-center gap-3.5">
-        <div className="h-16 w-12 shrink-0 overflow-hidden bg-zinc-100">
-          <ProductVisual
-            image={product.images[0]}
-            garmentType={product.garmentType}
-            colorHex={product.colors[0]?.hex || '#18181B'}
-            alt={product.name}
-          />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
-            <span className="font-mono-nums font-semibold text-zinc-700">{product.sku}</span>
-            <span aria-hidden="true">·</span>
-            <span>{product.category}</span>
-            {product.supplierMeta && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="font-semibold text-zinc-800">
-                  Proveedor: {product.supplierMeta.platform} (${product.supplierMeta.supplierBasePrice})
-                </span>
-              </>
-            )}
-          </div>
-          <p className="mt-0.5 truncate text-sm font-bold text-zinc-900">{product.name}</p>
-          <p className="mt-0.5 text-xs text-zinc-500">
-            Tallas: {product.sizes.join(', ')}
-          </p>
-        </div>
-      </div>
-
-      {/* Inline Price & Stock Controls */}
-      <div className="flex flex-wrap items-end gap-3 tabular-nums">
-        <div className="w-28">
-          <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-            Precio Tienda ($)
-          </label>
-          <input
-            type="number"
-            min={1}
-            value={price}
-            onChange={(e) => handlePriceChange(Number(e.target.value))}
-            className="mt-1 h-9 w-full border border-zinc-300 px-2.5 text-sm font-bold text-[#E60023] focus:border-black focus:outline-none"
-          />
-        </div>
-
-        <div className="w-28">
-          <label className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-            Precio Lista ($)
-          </label>
-          <input
-            type="number"
-            min={1}
-            value={oldPrice}
-            onChange={(e) => handleOldPriceChange(Number(e.target.value))}
-            className="mt-1 h-9 w-full border border-zinc-300 px-2.5 text-sm text-zinc-700 focus:border-black focus:outline-none"
-          />
-        </div>
-
-        <div className="w-16 text-center">
-          <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-            Dto.
-          </span>
-          <span className="mt-1 flex h-9 items-center justify-center bg-zinc-100 text-xs font-bold text-zinc-800">
-            {discount > 0 ? `-${discount}%` : '0%'}
-          </span>
-        </div>
-
-        <div>
-          <span className="block text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-            Estado
-          </span>
-          <button
-            type="button"
-            onClick={() => setInStock((prev) => !prev)}
-            className={`mt-1 h-9 border px-3 text-xs font-bold transition-colors ${
-              inStock
-                ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                : 'border-red-300 bg-red-50 text-[#E60023] hover:bg-red-100'
-            }`}
-          >
-            {inStock ? 'En Stock' : 'Agotado'}
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={!isDirty && !savedFlash}
-            onClick={handleSave}
-            className={`flex h-9 items-center gap-1.5 px-4 text-xs font-bold transition-colors ${
-              savedFlash
-                ? 'bg-emerald-700 text-white'
-                : isDirty
-                ? 'bg-black text-white hover:bg-zinc-800'
-                : 'cursor-not-allowed bg-zinc-100 text-zinc-400'
-            }`}
-          >
-            <Check className="h-3.5 w-3.5" />
-            {savedFlash ? 'Guardado' : 'Guardar'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onDelete(product.id)}
-            aria-label={`Eliminar ${product.name}`}
-            className="flex h-9 w-9 items-center justify-center border border-zinc-200 text-zinc-500 hover:border-red-300 hover:text-[#E60023]"
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-    </div>
-  );
+const EMPTY_FORM: {
+  id?: string;
+  sku: string;
+  name: string;
+  category: StoreCategory;
+  subcategory: StoreSubcategory;
+  description: string;
+  price: number;
+  oldPrice: number;
+  stock: number;
+  sizes: string[];
+  colorName: string;
+  colorHex: string;
+  imageUrl: string;
+  garmentType: GarmentType;
+  isFlashSale: boolean;
+  isBestSeller: boolean;
+  isNew: boolean;
+} = {
+  sku: '',
+  name: '',
+  category: 'Mujer',
+  subcategory: 'Vestidos',
+  description: '',
+  price: 499,
+  oldPrice: 899,
+  stock: 20,
+  sizes: ['XS', 'S', 'M', 'L', 'XL'],
+  colorName: 'Negro',
+  colorHex: '#18181B',
+  imageUrl: '',
+  garmentType: 'dress',
+  isFlashSale: false,
+  isBestSeller: false,
+  isNew: true,
 };
+
+function mapAuthError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (msg.includes('invalid-credential') || msg.includes('wrong-password') || msg.includes('user-not-found')) {
+    return 'Correo o contraseña incorrectos.';
+  }
+  if (msg.includes('too-many-requests')) {
+    return 'Demasiados intentos fallidos. Espera unos minutos e intenta de nuevo.';
+  }
+  if (msg.includes('operation-not-allowed')) {
+    return 'Activa el proveedor "Correo electrónico/Contraseña" en Firebase Console -> Authentication.';
+  }
+  if (msg.includes('invalid-email')) {
+    return 'El formato del correo electrónico no es válido.';
+  }
+  return 'No se pudo iniciar sesión. Verifica tu configuración de Firebase y tus credenciales.';
+}
 
 export const AdminPortal: React.FC<AdminPortalProps> = ({
   products,
-  onPublishProduct,
-  onUpdateProduct,
-  onDeleteProduct,
-  onManualSyncNow,
-  onSimulateSupplierChange,
-  onAuthTokenChange,
-  onNavigateStorefront,
-  syncing,
-  secondsToNextSync,
-  syncAlerts,
+  storeSettings,
+  firestoreRulesMissing = false,
+  onBackToStore,
 }) => {
-  // Auth state kept strictly in JS/React memory (never localStorage/sessionStorage)
-  const [authToken, setAuthToken] = useState<string | null>(null);
-  const [adminUsername, setAdminUsername] = useState<string | null>(null);
-  const [authChecking, setAuthChecking] = useState<boolean>(true);
-  const [needsSetup, setNeedsSetup] = useState<boolean>(false);
-
-  // Login / Setup form inputs
-  const [usernameInput, setUsernameInput] = useState('');
+  const [authReady, setAuthReady] = useState(!isFirebaseConfigured);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
-  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
 
-  // Admin workspace tabs
-  const [activeTab, setActiveTab] = useState<'inventory' | 'import' | 'sync' | 'export'>('inventory');
+  // 3 Main Admin Sections: Productos | Pedidos | Configuración
+  const [activeSection, setActiveSection] = useState<'productos' | 'pedidos' | 'configuracion'>('productos');
 
-  // Inventory filters
-  const [invSearch, setInvSearch] = useState('');
-  const [invCategory, setInvCategory] = useState<'Todo' | StoreCategory>('Todo');
-  const [invStockFilter, setInvStockFilter] = useState<'all' | 'in' | 'out'>('all');
+  // Section 1: Productos
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filterCat, setFilterCat] = useState<'Todas' | StoreCategory>('Todas');
+  const [quickEdits, setQuickEdits] = useState<
+    Record<string, { price: number; oldPrice: number; stock: number }>
+  >({});
+  const [savedRowId, setSavedRowId] = useState<string | null>(null);
+  const [productModalOpen, setProductModalOpen] = useState(false);
+  const [productForm, setProductForm] = useState({ ...EMPTY_FORM });
+  const [savingProduct, setSavingProduct] = useState(false);
+  const [seeding, setSeeding] = useState(false);
+  const [productFeedback, setProductFeedback] = useState<string | null>(null);
 
-  // Supplier importer state
-  const [urlInput, setUrlInput] = useState('');
-  const [extracting, setExtracting] = useState(false);
-  const [extractError, setExtractError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<DraftImported | null>(null);
-  const [publishedSuccess, setPublishedSuccess] = useState<string | null>(null);
+  // Section 2: Pedidos
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [orderStatusFilter, setOrderStatusFilter] = useState<'Todos' | OrderStatus>('Todos');
+
+  // Section 3: Configuración
+  const [configDraft, setConfigDraft] = useState<StoreSettings>(storeSettings);
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [configMessage, setConfigMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    let active = true;
-    const checkStatus = async () => {
-      try {
-        const resp = await fetch('/api/admin/auth-status');
-        if (!resp.ok) return;
-        const data = await resp.json();
-        if (!active) return;
-        setNeedsSetup(Boolean(data.needsSetup));
-      } catch {
-        // ignore network hiccup
-      } finally {
-        if (active) setAuthChecking(false);
-      }
-    };
-    checkStatus();
-    return () => {
-      active = false;
-    };
-  }, []);
+    setConfigDraft(storeSettings);
+  }, [storeSettings]);
 
-  const applyAuthenticatedSession = (token: string, username: string) => {
-    setAuthToken(token);
-    setAdminUsername(username);
-    setNeedsSetup(false);
-    setPasswordInput('');
-    setConfirmPasswordInput('');
-    setAuthError(null);
-    onAuthTokenChange(token);
-  };
-
-  const handleLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-    setAuthSubmitting(true);
-
-    try {
-      const resp = await fetch('/api/admin/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: usernameInput.trim(),
-          password: passwordInput,
-        }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) {
-        setAuthError(data.error || 'No se pudo iniciar sesión.');
-        return;
-      }
-      applyAuthenticatedSession(data.token, data.username);
-    } catch {
-      setAuthError('Error de conexión con el servidor de autenticación.');
-    } finally {
-      setAuthSubmitting(false);
-    }
-  };
-
-  const handleSetupSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-
-    if (passwordInput !== confirmPasswordInput) {
-      setAuthError('Las contraseñas no coinciden.');
+  // Listen to Firebase Auth state
+  useEffect(() => {
+    if (!isFirebaseConfigured || !auth) {
+      setAuthReady(true);
       return;
     }
 
-    setAuthSubmitting(true);
-    try {
-      const resp = await fetch('/api/admin/setup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: usernameInput.trim(),
-          password: passwordInput,
-        }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) {
-        setAuthError(data.error || 'No se pudo registrar el administrador.');
-        if (resp.status === 409) {
-          setNeedsSetup(false);
+    const firebaseAuth = auth;
+    const unsubscribe = onAuthStateChanged(firebaseAuth, async (user) => {
+      if (user) {
+        const expectedEmail = ADMIN_EMAIL.trim().toLowerCase();
+        const actualEmail = (user.email || '').trim().toLowerCase();
+        if (expectedEmail && actualEmail !== expectedEmail) {
+          await signOut(firebaseAuth);
+          setCurrentUser(null);
+          setAuthError('Acceso denegado: este correo no tiene permisos de administrador.');
+        } else {
+          setCurrentUser(user);
         }
-        return;
+      } else {
+        setCurrentUser(null);
       }
-      applyAuthenticatedSession(data.token, data.username);
-    } catch {
-      setAuthError('Error de conexión al guardar las credenciales.');
+      setAuthReady(true);
+    });
+
+    return unsubscribe;
+  }, []);
+
+  // Subscribe to real-time Orders only when Admin is signed in
+  useEffect(() => {
+    if (!authReady || !currentUser) {
+      setOrders([]);
+      return;
+    }
+    const unsubscribe = subscribeToOrders(
+      (list) => setOrders(list),
+      (err) => console.error('Error cargando pedidos:', err)
+    );
+    return unsubscribe;
+  }, [authReady, currentUser]);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+
+    if (!isFirebaseConfigured || !auth) {
+      setAuthError(
+        'Falta pegar tu configuración de Firebase en src/firebaseConfig.ts (apiKey, authDomain, projectId, etc.).'
+      );
+      return;
+    }
+
+    const expectedEmail = ADMIN_EMAIL.trim().toLowerCase();
+    if (expectedEmail && emailInput.trim().toLowerCase() !== expectedEmail) {
+      setAuthError('Acceso denegado: solo el correo del administrador puede ingresar.');
+      return;
+    }
+
+    setAuthLoading(true);
+    try {
+      await signInWithEmailAndPassword(auth, emailInput.trim(), passwordInput);
+      setPasswordInput('');
+    } catch (err) {
+      setAuthError(mapAuthError(err));
     } finally {
-      setAuthSubmitting(false);
+      setAuthLoading(false);
     }
   };
 
   const handleLogout = async () => {
-    const tokenToRevoke = authToken;
-    setAuthToken(null);
-    setAdminUsername(null);
-    onAuthTokenChange(null);
-    if (tokenToRevoke) {
-      try {
-        await fetch('/api/admin/logout', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${tokenToRevoke}` },
-        });
-      } catch {
-        // ignore
-      }
+    if (auth) {
+      await signOut(auth);
+    }
+    setCurrentUser(null);
+  };
+
+  // --- Product Handlers ---
+  const openCreateModal = () => {
+    setProductForm({
+      ...EMPTY_FORM,
+      sku: `RG-${Math.floor(1000 + Math.random() * 8999)}`,
+    });
+    setProductModalOpen(true);
+  };
+
+  const openEditModal = (p: Product) => {
+    setProductForm({
+      id: p.id,
+      sku: p.sku,
+      name: p.name,
+      category: p.category,
+      subcategory: p.subcategory,
+      description: p.description,
+      price: p.price,
+      oldPrice: p.oldPrice,
+      stock: p.stock,
+      sizes: p.sizes,
+      colorName: p.colors[0]?.name || 'Negro',
+      colorHex: p.colors[0]?.hex || '#18181B',
+      imageUrl: p.images.join('\n'),
+      garmentType: p.garmentType,
+      isFlashSale: Boolean(p.isFlashSale),
+      isBestSeller: Boolean(p.isBestSeller),
+      isNew: Boolean(p.isNew),
+    });
+    setProductModalOpen(true);
+  };
+
+  const handleSaveProductModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingProduct(true);
+    setProductFeedback(null);
+    try {
+      const price = Math.max(1, Math.round(Number(productForm.price)));
+      const oldPrice = Math.max(price, Math.round(Number(productForm.oldPrice)));
+      const discount = oldPrice > price ? Math.round(((oldPrice - price) / oldPrice) * 100) : 0;
+      const stock = Math.max(0, Math.round(Number(productForm.stock)));
+      const images = productForm.imageUrl
+        .split('\n')
+        .map((s) => s.trim())
+        .filter((s) => /^https?:\/\//i.test(s) || s.startsWith('/'));
+
+      const existing = productForm.id ? products.find((p) => p.id === productForm.id) : undefined;
+      const id = productForm.id || `rg-${Date.now()}`;
+
+      const payload: Product = {
+        id,
+        sku: productForm.sku.trim() || `RG-${Math.floor(100 + Math.random() * 899)}`,
+        name: productForm.name.trim(),
+        brand: storeSettings.storeName || 'REYNA G',
+        category: productForm.category,
+        subcategory: productForm.subcategory,
+        description: productForm.description.trim(),
+        price,
+        oldPrice,
+        discount,
+        stock,
+        inStock: stock > 0,
+        rating: existing?.rating ?? 4.9,
+        reviewsCount: existing?.reviewsCount ?? 12,
+        soldLabel: existing?.soldLabel ?? 'Nuevo ingreso',
+        sizes: productForm.sizes.length ? productForm.sizes : ['XS', 'S', 'M', 'L', 'XL'],
+        colors:
+          existing && existing.colors.length > 1
+            ? [{ name: productForm.colorName, hex: productForm.colorHex }, ...existing.colors.slice(1)]
+            : [{ name: productForm.colorName, hex: productForm.colorHex }],
+        images,
+        garmentType: productForm.garmentType,
+        isFlashSale: productForm.isFlashSale,
+        isBestSeller: productForm.isBestSeller,
+        isNew: productForm.isNew,
+      };
+
+      await saveProductToFirestore(payload);
+      setProductModalOpen(false);
+      setProductFeedback(`Producto "${payload.name}" guardado en Firebase en tiempo real.`);
+    } catch (err) {
+      setProductFeedback(
+        err instanceof Error ? err.message : 'Error guardando el producto en Firebase.'
+      );
+    } finally {
+      setSavingProduct(false);
     }
   };
 
-  const handleExtractUrl = async (customUrl?: string) => {
-    if (!authToken) return;
-    const targetUrl = (customUrl ?? urlInput).trim();
-    if (!targetUrl) {
-      setExtractError('Pega el enlace de un producto de tu proveedor (Shopify, Mercado Libre, Amazon o tu tienda).');
-      return;
-    }
+  const getQuickRow = (p: Product) =>
+    quickEdits[p.id] ?? { price: p.price, oldPrice: p.oldPrice, stock: p.stock };
 
-    setExtractError(null);
-    setPublishedSuccess(null);
-    setExtracting(true);
+  const setQuickField = (p: Product, field: 'price' | 'oldPrice' | 'stock', val: number) => {
+    const curr = getQuickRow(p);
+    setQuickEdits((prev) => ({
+      ...prev,
+      [p.id]: { ...curr, [field]: Math.max(0, Math.round(val)) },
+    }));
+  };
+
+  const handleSaveQuickRow = async (p: Product) => {
+    const row = getQuickRow(p);
+    const price = Math.max(1, row.price);
+    const oldPrice = Math.max(price, row.oldPrice);
+    const discount = oldPrice > price ? Math.round(((oldPrice - price) / oldPrice) * 100) : 0;
+    const stock = Math.max(0, row.stock);
 
     try {
-      const resp = await fetch('/api/import-supplier', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
-        body: JSON.stringify({ url: targetUrl }),
+      await updateProductInFirestore(p.id, {
+        price,
+        oldPrice,
+        discount,
+        stock,
+        inStock: stock > 0,
       });
-
-      const data = await resp.json();
-      if (resp.status === 401) {
-        handleLogout();
-        setAuthError('Tu sesión expiró. Vuelve a iniciar sesión.');
-        return;
-      }
-      if (!resp.ok) {
-        setExtractError(data.error || 'No se pudo leer el enlace del proveedor.');
-        return;
-      }
-
-      setDraft({
-        sourceUrl: data.sourceUrl,
-        platform: data.platform,
-        name: data.name,
-        description: data.description,
-        supplierPrice: data.supplierPrice || 450,
-        profitMarginPct: 30,
-        discountBadgePct: 25,
-        category: 'Mujer',
-        garmentType: 'dress',
-        sizes: Array.isArray(data.sizes) && data.sizes.length ? data.sizes : ['XS', 'S', 'M', 'L', 'XL'],
-        imagesText: Array.isArray(data.images) ? data.images.join('\n') : '',
-        inStock: data.inStock !== false,
-        note: data.note,
+      setQuickEdits((prev) => {
+        const copy = { ...prev };
+        delete copy[p.id];
+        return copy;
       });
-    } catch {
-      setExtractError('Error de conexión con el servidor extractor. Verifica tu enlace e intenta nuevamente.');
-    } finally {
-      setExtracting(false);
+      setSavedRowId(p.id);
+      setTimeout(() => setSavedRowId((curr) => (curr === p.id ? null : curr)), 1600);
+    } catch (err) {
+      setProductFeedback(
+        err instanceof Error ? err.message : 'Error al actualizar precio/stock.'
+      );
     }
   };
 
-  const handleToggleSize = (size: string) => {
-    if (!draft) return;
-    const exists = draft.sizes.includes(size);
-    const next = exists ? draft.sizes.filter((s) => s !== size) : [...draft.sizes, size];
-    setDraft({ ...draft, sizes: next.length ? next : [size] });
+  const handleDeleteProduct = async (p: Product) => {
+    try {
+      await deleteProductFromFirestore(p.id);
+      setProductFeedback(`"${p.name}" eliminado de Firebase.`);
+    } catch (err) {
+      setProductFeedback(err instanceof Error ? err.message : 'Error al borrar producto.');
+    }
   };
 
-  const handlePublish = (e: React.FormEvent) => {
+  const handleSeedCatalog = async () => {
+    setSeeding(true);
+    setProductFeedback(null);
+    try {
+      await seedInitialCatalogToFirestore(INITIAL_PRODUCTS);
+      setProductFeedback('¡Catálogo de 24 productos cargado en Firebase Firestore!');
+    } catch (err) {
+      setProductFeedback(err instanceof Error ? err.message : 'No se pudo cargar el catálogo inicial.');
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draft) return;
-
-    const finalPrice = Math.round(draft.supplierPrice * (1 + draft.profitMarginPct / 100));
-    const oldPrice =
-      draft.discountBadgePct > 0
-        ? Math.round(finalPrice / (1 - draft.discountBadgePct / 100))
-        : finalPrice;
-
-    const imageList = draft.imagesText
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(isSafeImageUrl);
-
-    const newProduct: Product = {
-      id: `imp-${Date.now()}`,
-      sku: `RG-PROV-${Math.floor(100 + Math.random() * 899)}`,
-      name: draft.name.trim(),
-      brand: 'REYNA G',
-      category: draft.category,
-      subcategory:
-        draft.category === 'Zapatos'
-          ? 'Zapatos'
-          : draft.category === 'Accesorios'
-          ? 'Accesorios'
-          : 'Conjuntos',
-      description: draft.description.trim(),
-      price: finalPrice,
-      oldPrice,
-      discount: draft.discountBadgePct,
-      rating: 4.9,
-      reviewsCount: 18,
-      soldLabel: 'Nuevo ingreso',
-      sizes: draft.sizes,
-      colors: [
-        { name: 'Negro', hex: '#18181B' },
-        { name: 'Marfil', hex: '#F3EFE6' },
-      ],
-      inStock: draft.inStock,
-      isNew: true,
-      images: imageList,
-      garmentType: draft.garmentType,
-      supplierMeta: {
-        sourceUrl: draft.sourceUrl,
-        platform: draft.platform,
-        supplierBasePrice: draft.supplierPrice,
-        profitMarginPct: draft.profitMarginPct,
-        lastCheckedAt: new Date().toISOString(),
-        autoSyncEnabled: true,
-      },
-    };
-
-    onPublishProduct(newProduct);
-    setPublishedSuccess(
-      `"${newProduct.name}" se publicó en REYNA G a $${finalPrice.toLocaleString('es-MX')} MXN (+${draft.profitMarginPct}% ganancia).`
-    );
-    setDraft(null);
-    setUrlInput('');
+    setSavingConfig(true);
+    setConfigMessage(null);
+    try {
+      await saveStoreSettingsToFirestore({
+        ...configDraft,
+        freeShippingThreshold: Math.max(0, Number(configDraft.freeShippingThreshold) || 1500),
+      });
+      setConfigMessage('Configuración guardada en Firebase. Todas las tiendas abiertas se actualizaron en vivo.');
+    } catch (err) {
+      setConfigMessage(
+        err instanceof Error ? err.message : 'No se pudo guardar la configuración en Firebase.'
+      );
+    } finally {
+      setSavingConfig(false);
+    }
   };
 
-  const supplierProducts = useMemo(() => products.filter((p) => Boolean(p.supplierMeta)), [products]);
-  const inStockCount = useMemo(() => products.filter((p) => p.inStock).length, [products]);
-  const outOfStockCount = products.length - inStockCount;
+  // --- Login View (Only visible on /admin) ---
+  if (!authReady) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-zinc-50 text-xs text-zinc-500">
+        Conectando con Firebase Authentication...
+      </div>
+    );
+  }
 
-  const filteredInventory = useMemo(() => {
-    const q = invSearch.trim().toLowerCase();
-    return products.filter((p) => {
-      if (invCategory !== 'Todo' && p.category !== invCategory) return false;
-      if (invStockFilter === 'in' && !p.inStock) return false;
-      if (invStockFilter === 'out' && p.inStock) return false;
-      if (q) {
-        const hay = `${p.name} ${p.sku} ${p.category} ${p.subcategory}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [products, invSearch, invCategory, invStockFilter]);
-
-  const computedFinalPrice = draft
-    ? Math.round(draft.supplierPrice * (1 + draft.profitMarginPct / 100))
-    : 0;
-  const computedProfitMxn = draft ? computedFinalPrice - draft.supplierPrice : 0;
-
-  // --- Unauthenticated Login / First-Run Setup Gate ---
-  if (!authToken) {
+  if (!currentUser) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-zinc-50 px-4 py-12">
-        <div className="w-full max-w-md border border-zinc-200 bg-white p-7 shadow-sm sm:p-8">
-          <div className="flex items-center justify-between border-b border-zinc-100 pb-5">
+        <div className="w-full max-w-md border border-zinc-200 bg-white p-6 sm:p-8">
+          <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
             <div>
-              <p className="font-display text-xl font-extrabold tracking-[0.18em] text-black">
-                REYNA G
+              <p className="font-display text-xl font-extrabold tracking-[0.16em] text-black">
+                {storeSettings.storeName}
               </p>
-              <p className="mt-1 text-xs font-semibold uppercase tracking-wider text-zinc-500">
-                Acceso Privado · Administración
+              <p className="mt-0.5 text-xs font-semibold text-zinc-500">
+                Acceso Exclusivo Administrador
               </p>
             </div>
             <div className="flex h-10 w-10 items-center justify-center bg-black text-white">
@@ -578,165 +418,76 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             </div>
           </div>
 
-          {authChecking ? (
-            <div className="py-12 text-center text-xs font-medium text-zinc-500">
-              Verificando estado de acceso...
+          {!isFirebaseConfigured && (
+            <div className="mt-4 border border-amber-300 bg-amber-50 p-3.5 text-xs leading-relaxed text-amber-900">
+              <p className="font-bold">Falta configurar Firebase</p>
+              <p className="mt-1">
+                Abre el archivo <code className="font-mono font-bold">src/firebaseConfig.ts</code> y pega tu{' '}
+                <code>apiKey</code>, <code>authDomain</code>, <code>projectId</code>, etc. de Firebase Console.
+              </p>
             </div>
-          ) : needsSetup ? (
-            <form onSubmit={handleSetupSubmit} className="mt-6 space-y-4">
-              <div className="border border-zinc-200 bg-zinc-50 p-3.5 text-xs text-zinc-700">
-                <p className="font-bold text-zinc-900">Configuración inicial de administrador</p>
-                <p className="mt-1 leading-relaxed text-zinc-600">
-                  Crea el usuario y contraseña para proteger el acceso a tu panel privado de inventario, precios e importación.
-                </p>
-              </div>
-
-              <div>
-                <label htmlFor="setup-user" className="block text-xs font-bold text-zinc-800">
-                  Usuario administrador
-                </label>
-                <input
-                  id="setup-user"
-                  required
-                  minLength={3}
-                  autoComplete="username"
-                  type="text"
-                  value={usernameInput}
-                  onChange={(e) => setUsernameInput(e.target.value)}
-                  placeholder="Ej. reyna_admin"
-                  className="mt-1.5 h-11 w-full border border-zinc-300 px-3 text-sm focus:border-black focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="setup-pass" className="block text-xs font-bold text-zinc-800">
-                  Contraseña (mínimo 8 caracteres)
-                </label>
-                <div className="relative mt-1.5">
-                  <input
-                    id="setup-pass"
-                    required
-                    minLength={8}
-                    autoComplete="new-password"
-                    type={showPassword ? 'text' : 'password'}
-                    value={passwordInput}
-                    onChange={(e) => setPasswordInput(e.target.value)}
-                    placeholder="••••••••"
-                    className="h-11 w-full border border-zinc-300 pl-3 pr-10 text-sm focus:border-black focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((v) => !v)}
-                    aria-label={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
-                    className="absolute right-2.5 top-3 text-zinc-400 hover:text-black"
-                  >
-                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="setup-confirm" className="block text-xs font-bold text-zinc-800">
-                  Confirmar contraseña
-                </label>
-                <input
-                  id="setup-confirm"
-                  required
-                  minLength={8}
-                  autoComplete="new-password"
-                  type={showPassword ? 'text' : 'password'}
-                  value={confirmPasswordInput}
-                  onChange={(e) => setConfirmPasswordInput(e.target.value)}
-                  placeholder="••••••••"
-                  className="mt-1.5 h-11 w-full border border-zinc-300 px-3 text-sm focus:border-black focus:outline-none"
-                />
-              </div>
-
-              {authError && (
-                <div className="flex items-start gap-2 border border-red-200 bg-red-50 p-3 text-xs text-[#E60023]">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{authError}</span>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={authSubmitting}
-                className="flex h-11 w-full items-center justify-center gap-2 bg-black text-xs font-extrabold tracking-wider text-white hover:bg-zinc-800 disabled:opacity-60"
-              >
-                <UserCheck className="h-4 w-4" />
-                {authSubmitting ? 'GUARDANDO ACCESO...' : 'CREAR ACCESO Y ENTRAR'}
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={handleLoginSubmit} className="mt-6 space-y-4">
-              <div>
-                <label htmlFor="login-user" className="block text-xs font-bold text-zinc-800">
-                  Usuario
-                </label>
-                <input
-                  id="login-user"
-                  required
-                  autoComplete="username"
-                  type="text"
-                  value={usernameInput}
-                  onChange={(e) => setUsernameInput(e.target.value)}
-                  placeholder="Ingresa tu usuario"
-                  className="mt-1.5 h-11 w-full border border-zinc-300 px-3 text-sm focus:border-black focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="login-pass" className="block text-xs font-bold text-zinc-800">
-                  Contraseña
-                </label>
-                <div className="relative mt-1.5">
-                  <input
-                    id="login-pass"
-                    required
-                    autoComplete="current-password"
-                    type={showPassword ? 'text' : 'password'}
-                    value={passwordInput}
-                    onChange={(e) => setPasswordInput(e.target.value)}
-                    placeholder="••••••••"
-                    className="h-11 w-full border border-zinc-300 pl-3 pr-10 text-sm focus:border-black focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((v) => !v)}
-                    aria-label={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
-                    className="absolute right-2.5 top-3 text-zinc-400 hover:text-black"
-                  >
-                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-              </div>
-
-              {authError && (
-                <div className="flex items-start gap-2 border border-red-200 bg-red-50 p-3 text-xs text-[#E60023]">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{authError}</span>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={authSubmitting}
-                className="flex h-11 w-full items-center justify-center gap-2 bg-black text-xs font-extrabold tracking-wider text-white hover:bg-zinc-800 disabled:opacity-60"
-              >
-                <Lock className="h-4 w-4" />
-                {authSubmitting ? 'VERIFICANDO...' : 'ENTRAR AL PANEL'}
-              </button>
-            </form>
           )}
+
+          <form onSubmit={handleLogin} className="mt-5 space-y-4">
+            <div>
+              <h1 className="font-display text-lg font-bold text-zinc-900">
+                Iniciar Sesión con Firebase
+              </h1>
+              <p className="mt-1 text-xs text-zinc-500">
+                Ingresa con tu correo y contraseña de administrador. Nadie más puede entrar.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700">Correo electrónico</label>
+              <input
+                required
+                type="email"
+                autoComplete="email"
+                value={emailInput}
+                onChange={(e) => setEmailInput(e.target.value)}
+                placeholder="tucorreo@gmail.com"
+                className="mt-1 h-11 w-full border border-zinc-300 px-3 text-sm focus:border-black focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-zinc-700">Contraseña</label>
+              <input
+                required
+                type="password"
+                autoComplete="current-password"
+                value={passwordInput}
+                onChange={(e) => setPasswordInput(e.target.value)}
+                placeholder="••••••••"
+                className="mt-1 h-11 w-full border border-zinc-300 px-3 text-sm focus:border-black focus:outline-none"
+              />
+            </div>
+
+            {authError && (
+              <div className="flex items-start gap-2 border border-red-200 bg-red-50 p-3 text-xs text-[#E60023]">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{authError}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={authLoading}
+              className="h-11 w-full bg-black text-xs font-bold tracking-wider text-white hover:bg-zinc-800 disabled:opacity-60"
+            >
+              {authLoading ? 'Verificando en Firebase...' : 'Entrar al Panel'}
+            </button>
+          </form>
 
           <div className="mt-6 border-t border-zinc-100 pt-4 text-center">
             <button
               type="button"
-              onClick={onNavigateStorefront}
-              className="text-xs font-semibold text-zinc-500 hover:text-black hover:underline"
+              onClick={onBackToStore}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-500 hover:text-black"
             >
-              ← Volver a la tienda pública
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Volver a la tienda
             </button>
           </div>
         </div>
@@ -744,659 +495,793 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     );
   }
 
-  // --- Authenticated Admin Workspace ---
+  // --- Authenticated Admin Panel ---
+  const filteredProducts = products.filter((p) => {
+    if (filterCat !== 'Todas' && p.category !== filterCat) return false;
+    if (searchTerm.trim()) {
+      const q = searchTerm.toLowerCase();
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.sku.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  const filteredOrders = orders.filter((o) =>
+    orderStatusFilter === 'Todos' ? true : o.status === orderStatusFilter
+  );
+
   return (
     <div className="min-h-screen bg-zinc-50 text-zinc-900">
-      {/* Admin Top Header */}
-      <header className="sticky top-0 z-30 border-b border-zinc-200 bg-black text-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
-          <div className="flex items-center gap-3">
-            <span className="font-display text-xl font-extrabold tracking-[0.16em]">REYNA G</span>
-            <span className="border-l border-zinc-700 pl-3 text-xs font-semibold tracking-wider text-zinc-300">
-              PANEL PRIVADO DE ADMINISTRACIÓN
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2.5 text-xs">
-            <span className="hidden text-zinc-400 sm:inline">
-              Sesión: <strong className="text-white">{adminUsername}</strong>
-            </span>
+      {/* Top Bar */}
+      <header className="border-b border-zinc-800 bg-black text-white">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
+          <div className="flex items-center gap-4">
             <button
               type="button"
-              onClick={onNavigateStorefront}
-              className="flex h-9 items-center gap-1.5 border border-zinc-700 px-3 font-semibold text-zinc-200 hover:border-white hover:text-white"
+              onClick={onBackToStore}
+              className="inline-flex items-center gap-1.5 border border-zinc-700 px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-white hover:text-white"
             >
-              <Store className="h-3.5 w-3.5" />
+              <ArrowLeft className="h-3.5 w-3.5" />
               Ver Tienda
             </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="flex h-9 items-center gap-1.5 bg-[#E60023] px-3.5 font-bold text-white hover:bg-red-700"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Cerrar Sesión
-            </button>
+            <div>
+              <h1 className="font-display text-lg font-extrabold tracking-wide">
+                {storeSettings.storeName} · Administrador
+              </h1>
+              <p className="text-xs text-zinc-400">{currentUser.email}</p>
+            </div>
           </div>
+
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="inline-flex items-center gap-1.5 bg-[#E60023] px-4 py-2 text-xs font-bold tracking-wide text-white hover:bg-red-700"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Salir
+          </button>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="border-t border-zinc-800 bg-white text-zinc-900">
-          <div className="scrollbar-none mx-auto flex max-w-7xl overflow-x-auto px-4 sm:px-6">
+        {/* 3 Exact Sections Navigation */}
+        <div className="border-t border-zinc-800 bg-zinc-900">
+          <div className="mx-auto flex max-w-7xl overflow-x-auto px-4 sm:px-6">
             <button
               type="button"
-              onClick={() => setActiveTab('inventory')}
-              className={`border-b-2 px-4 py-3 text-xs font-bold tracking-wide transition-colors whitespace-nowrap ${
-                activeTab === 'inventory'
-                  ? 'border-black text-black'
-                  : 'border-transparent text-zinc-500 hover:text-black'
+              onClick={() => setActiveSection('productos')}
+              className={`flex items-center gap-2 border-b-2 px-5 py-3.5 text-xs font-bold tracking-wide whitespace-nowrap ${
+                activeSection === 'productos'
+                  ? 'border-white text-white'
+                  : 'border-transparent text-zinc-400 hover:text-white'
               }`}
             >
-              1. Inventario y Precios ({products.length})
+              <Package className="h-4 w-4" />
+              Productos ({products.length})
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('import')}
-              className={`border-b-2 px-4 py-3 text-xs font-bold tracking-wide transition-colors whitespace-nowrap ${
-                activeTab === 'import'
-                  ? 'border-black text-black'
-                  : 'border-transparent text-zinc-500 hover:text-black'
+              onClick={() => setActiveSection('pedidos')}
+              className={`flex items-center gap-2 border-b-2 px-5 py-3.5 text-xs font-bold tracking-wide whitespace-nowrap ${
+                activeSection === 'pedidos'
+                  ? 'border-white text-white'
+                  : 'border-transparent text-zinc-400 hover:text-white'
               }`}
             >
-              2. Importar por Link
+              <ShoppingBag className="h-4 w-4" />
+              Pedidos ({orders.length})
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('sync')}
-              className={`flex items-center gap-2 border-b-2 px-4 py-3 text-xs font-bold tracking-wide transition-colors whitespace-nowrap ${
-                activeTab === 'sync'
-                  ? 'border-black text-black'
-                  : 'border-transparent text-zinc-500 hover:text-black'
+              onClick={() => setActiveSection('configuracion')}
+              className={`flex items-center gap-2 border-b-2 px-5 py-3.5 text-xs font-bold tracking-wide whitespace-nowrap ${
+                activeSection === 'configuracion'
+                  ? 'border-white text-white'
+                  : 'border-transparent text-zinc-400 hover:text-white'
               }`}
             >
-              <span>3. Sincronización 3h ({supplierProducts.length})</span>
-              {syncAlerts.length > 0 && (
-                <span className="bg-[#E60023] px-1.5 py-0.5 text-[10px] text-white tabular-nums">
-                  {syncAlerts.length}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('export')}
-              className={`border-b-2 px-4 py-3 text-xs font-bold tracking-wide transition-colors whitespace-nowrap ${
-                activeTab === 'export'
-                  ? 'border-black text-black'
-                  : 'border-transparent text-zinc-500 hover:text-black'
-              }`}
-            >
-              4. Exportar HTML Único
+              <Settings className="h-4 w-4" />
+              Configuración
             </button>
           </div>
         </div>
       </header>
 
-      {/* Main Admin Workspace */}
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-        {activeTab === 'inventory' && (
-          <div className="space-y-6">
-            {/* Summary Strip */}
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="border border-zinc-200 bg-white p-4">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                  Total Catálogo
-                </p>
-                <p className="mt-1 font-display text-2xl font-extrabold text-black tabular-nums">
-                  {products.length}
-                </p>
-              </div>
-              <div className="border border-zinc-200 bg-white p-4">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                  Disponibles
-                </p>
-                <p className="mt-1 font-display text-2xl font-extrabold text-emerald-700 tabular-nums">
-                  {inStockCount}
-                </p>
-              </div>
-              <div className="border border-zinc-200 bg-white p-4">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                  Agotados
-                </p>
-                <p className="mt-1 font-display text-2xl font-extrabold text-[#E60023] tabular-nums">
-                  {outOfStockCount}
-                </p>
-              </div>
-              <div className="border border-zinc-200 bg-white p-4">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-                  De Proveedores
-                </p>
-                <p className="mt-1 font-display text-2xl font-extrabold text-zinc-900 tabular-nums">
-                  {supplierProducts.length}
-                </p>
-              </div>
-            </div>
-
-            {/* Filter & Search Bar */}
-            <div className="flex flex-col gap-3 border border-zinc-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="relative flex-1">
-                <Search className="absolute left-3 top-3 h-4 w-4 text-zinc-400" />
-                <input
-                  type="search"
-                  value={invSearch}
-                  onChange={(e) => setInvSearch(e.target.value)}
-                  placeholder="Buscar por nombre, SKU o categoría..."
-                  className="h-10 w-full border border-zinc-300 pl-9 pr-3 text-sm focus:border-black focus:outline-none"
-                />
+        {firestoreRulesMissing && (
+          <div className="mb-5 border border-amber-300 bg-amber-50 p-4 text-xs leading-relaxed text-amber-950">
+            <p className="font-bold">
+              Falta publicar las Reglas de Firestore en tu proyecto "{FIREBASE_CONFIG.projectId}"
+            </p>
+            <p className="mt-1">
+              Tu base de datos tiene los permisos bloqueados por defecto. Copia el contenido de{' '}
+              <code>firestore.rules</code> y publícalo en{' '}
+              <a
+                href={`https://console.firebase.google.com/project/${FIREBASE_CONFIG.projectId}/firestore/rules`}
+                target="_blank"
+                rel="noreferrer"
+                className="font-bold underline"
+              >
+                Firebase Console → Firestore → Reglas
+              </a>
+              .
+            </p>
+          </div>
+        )}
+        {/* SECTION 1: PRODUCTOS */}
+        {activeSection === 'productos' && (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border border-zinc-200 bg-white p-4">
+              <div className="flex flex-1 flex-wrap items-center gap-2">
+                <div className="relative min-w-[200px] flex-1 max-w-sm">
+                  <Search className="absolute left-3 top-2.5 h-4 w-4 text-zinc-400" />
+                  <input
+                    type="search"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    placeholder="Buscar producto o SKU..."
+                    className="h-9 w-full border border-zinc-300 pl-9 pr-3 text-xs focus:border-black focus:outline-none"
+                  />
+                </div>
+                <select
+                  value={filterCat}
+                  onChange={(e) => setFilterCat(e.target.value as typeof filterCat)}
+                  className="h-9 border border-zinc-300 bg-white px-3 text-xs font-semibold"
+                >
+                  <option value="Todas">Todas las categorías</option>
+                  <option value="Mujer">Mujer</option>
+                  <option value="Hombre">Hombre</option>
+                  <option value="Niños">Niños</option>
+                  <option value="Zapatos">Zapatos</option>
+                  <option value="Accesorios">Accesorios</option>
+                </select>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="Filtrar categoría en inventario"
-                  value={invCategory}
-                  onChange={(e) => setInvCategory(e.target.value as 'Todo' | StoreCategory)}
-                  className="h-10 border border-zinc-300 bg-white px-3 text-xs font-semibold focus:border-black focus:outline-none"
+                <button
+                  type="button"
+                  disabled={seeding}
+                  onClick={handleSeedCatalog}
+                  className="inline-flex h-9 items-center gap-1.5 border border-zinc-300 bg-white px-3 text-xs font-bold text-zinc-800 hover:border-black disabled:opacity-50"
                 >
-                  {INVENTORY_CATEGORIES.map((c) => (
-                    <option key={c} value={c}>
-                      Categoría: {c}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  aria-label="Filtrar disponibilidad"
-                  value={invStockFilter}
-                  onChange={(e) => setInvStockFilter(e.target.value as 'all' | 'in' | 'out')}
-                  className="h-10 border border-zinc-300 bg-white px-3 text-xs font-semibold focus:border-black focus:outline-none"
+                  <Database className="h-3.5 w-3.5" />
+                  {seeding ? 'Cargando...' : 'Cargar 24 productos iniciales'}
+                </button>
+                <button
+                  type="button"
+                  onClick={openCreateModal}
+                  className="inline-flex h-9 items-center gap-1.5 bg-black px-4 text-xs font-bold text-white hover:bg-zinc-800"
                 >
-                  <option value="all">Stock: Todos</option>
-                  <option value="in">Solo En Stock</option>
-                  <option value="out">Solo Agotados</option>
-                </select>
+                  <Plus className="h-4 w-4" />
+                  Agregar Producto
+                </button>
               </div>
             </div>
 
-            {/* Inventory Rows */}
-            {filteredInventory.length === 0 ? (
+            {productFeedback && (
+              <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{productFeedback}</span>
+              </div>
+            )}
+
+            {products.length === 0 ? (
               <div className="border border-dashed border-zinc-300 bg-white py-12 text-center">
-                <Package className="mx-auto h-8 w-8 text-zinc-300" />
-                <p className="mt-2 font-display text-base font-bold text-zinc-900">
-                  No hay productos que coincidan con la búsqueda
+                <p className="font-display text-base font-bold text-zinc-900">
+                  Tu catálogo en Firestore está vacío
+                </p>
+                <p className="mt-1 text-xs text-zinc-500">
+                  Carga tus 24 productos iniciales con un clic o agrega uno nuevo.
+                </p>
+                <div className="mt-4 flex justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleSeedCatalog}
+                    className="bg-black px-4 py-2 text-xs font-bold text-white"
+                  >
+                    Cargar 24 productos iniciales
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openCreateModal}
+                    className="border border-black px-4 py-2 text-xs font-bold text-black"
+                  >
+                    Crear producto manual
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-zinc-200 bg-white">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-zinc-200 bg-zinc-50 text-[11px] font-bold uppercase tracking-wider text-zinc-600">
+                    <tr>
+                      <th className="px-4 py-3">Producto / SKU</th>
+                      <th className="px-3 py-3">Categoría</th>
+                      <th className="px-3 py-3">Precio ($)</th>
+                      <th className="px-3 py-3">Precio Ant. ($)</th>
+                      <th className="px-3 py-3">Stock (uds)</th>
+                      <th className="px-4 py-3 text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100">
+                    {filteredProducts.map((p) => {
+                      const row = getQuickRow(p);
+                      const isDirty = Boolean(quickEdits[p.id]);
+                      const isSaved = savedRowId === p.id;
+
+                      return (
+                        <tr key={p.id} className="hover:bg-zinc-50/70">
+                          <td className="px-4 py-3">
+                            <p className="font-bold text-zinc-900">{p.name}</p>
+                            <p className="font-mono-nums text-[11px] text-zinc-500">
+                              {p.sku} · {row.stock > 0 ? 'Disponible' : 'Agotado'}
+                            </p>
+                          </td>
+                          <td className="px-3 py-3 text-zinc-600">{p.category}</td>
+                          <td className="px-3 py-3">
+                            <input
+                              type="number"
+                              min={1}
+                              value={row.price}
+                              onChange={(e) => setQuickField(p, 'price', Number(e.target.value))}
+                              className="h-8 w-24 border border-zinc-300 px-2 font-mono-nums font-bold text-[#E60023] focus:border-black focus:outline-none"
+                            />
+                          </td>
+                          <td className="px-3 py-3">
+                            <input
+                              type="number"
+                              min={1}
+                              value={row.oldPrice}
+                              onChange={(e) => setQuickField(p, 'oldPrice', Number(e.target.value))}
+                              className="h-8 w-24 border border-zinc-300 px-2 font-mono-nums text-zinc-600 focus:border-black focus:outline-none"
+                            />
+                          </td>
+                          <td className="px-3 py-3">
+                            <input
+                              type="number"
+                              min={0}
+                              value={row.stock}
+                              onChange={(e) => setQuickField(p, 'stock', Number(e.target.value))}
+                              className="h-8 w-20 border border-zinc-300 px-2 font-mono-nums font-semibold focus:border-black focus:outline-none"
+                            />
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleSaveQuickRow(p)}
+                                className={`inline-flex h-8 items-center gap-1 px-2.5 text-[11px] font-bold ${
+                                  isSaved
+                                    ? 'bg-emerald-700 text-white'
+                                    : isDirty
+                                    ? 'bg-black text-white'
+                                    : 'border border-zinc-300 bg-white text-zinc-700 hover:border-black'
+                                }`}
+                              >
+                                <Save className="h-3 w-3" />
+                                {isSaved ? 'Guardado' : 'Guardar'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(p)}
+                                aria-label={`Editar ${p.name}`}
+                                className="flex h-8 w-8 items-center justify-center border border-zinc-300 text-zinc-700 hover:border-black"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteProduct(p)}
+                                aria-label={`Borrar ${p.name}`}
+                                className="flex h-8 w-8 items-center justify-center border border-zinc-200 text-zinc-500 hover:border-red-300 hover:text-[#E60023]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* SECTION 2: PEDIDOS */}
+        {activeSection === 'pedidos' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border border-zinc-200 bg-white p-4">
+              <div>
+                <h2 className="font-display text-base font-bold">Pedidos en Tiempo Real</h2>
+                <p className="text-xs text-zinc-500">
+                  Los pedidos de tus clientes aparecen aquí automáticamente desde Firebase.
+                </p>
+              </div>
+              <select
+                value={orderStatusFilter}
+                onChange={(e) => setOrderStatusFilter(e.target.value as typeof orderStatusFilter)}
+                className="h-9 border border-zinc-300 bg-white px-3 text-xs font-semibold"
+              >
+                <option value="Todos">Todos los estados</option>
+                <option value="Pendiente">Pendiente</option>
+                <option value="Pagado">Pagado</option>
+                <option value="Enviado">Enviado</option>
+                <option value="Entregado">Entregado</option>
+                <option value="Cancelado">Cancelado</option>
+              </select>
+            </div>
+
+            {filteredOrders.length === 0 ? (
+              <div className="border border-dashed border-zinc-300 bg-white py-14 text-center">
+                <ShoppingBag className="mx-auto h-10 w-10 text-zinc-300" />
+                <p className="mt-3 font-display text-base font-bold text-zinc-800">
+                  Aún no hay pedidos registrados
+                </p>
+                <p className="mt-1 text-xs text-zinc-500">
+                  Cuando un cliente complete su bolsa de compras, el pedido aparecerá aquí al instante.
                 </p>
               </div>
             ) : (
               <div className="space-y-3">
-                {filteredInventory.map((product) => (
-                  <InventoryRowEditor
-                    key={product.id}
-                    product={product}
-                    onSave={onUpdateProduct}
-                    onDelete={onDeleteProduct}
-                  />
+                {filteredOrders.map((order) => (
+                  <div key={order.id} className="border border-zinc-200 bg-white p-4 sm:p-5">
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-100 pb-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono-nums text-sm font-bold text-black">
+                            #{order.orderNumber}
+                          </span>
+                          <span className="text-xs text-zinc-400">·</span>
+                          <span className="text-xs text-zinc-500">
+                            {new Date(order.createdAt).toLocaleString('es-MX')}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-sm font-bold text-zinc-900">{order.customerName}</p>
+                        <p className="text-xs text-zinc-600">
+                          Tel: {order.customerPhone} · {order.customerAddress} (CP {order.customerZip})
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={order.status}
+                          onChange={(e) =>
+                            updateOrderStatusInFirestore(order.id, e.target.value as OrderStatus)
+                          }
+                          className="h-9 border border-zinc-300 bg-zinc-50 px-2.5 text-xs font-bold text-zinc-900"
+                        >
+                          <option value="Pendiente">Pendiente</option>
+                          <option value="Pagado">Pagado</option>
+                          <option value="Enviado">Enviado</option>
+                          <option value="Entregado">Entregado</option>
+                          <option value="Cancelado">Cancelado</option>
+                        </select>
+
+                        <a
+                          href={`https://wa.me/${order.customerPhone.replace(/\D/g, '')}?text=${encodeURIComponent(
+                            `Hola ${order.customerName}, confirmamos tu pedido #${order.orderNumber} en ${storeSettings.storeName} por $${order.total} MXN.`
+                          )}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex h-9 items-center gap-1.5 bg-emerald-700 px-3 text-xs font-bold text-white hover:bg-emerald-800"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
+                          WhatsApp
+                        </a>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 space-y-1.5 text-xs">
+                      {order.items.map((item, idx) => (
+                        <div key={idx} className="flex justify-between text-zinc-700">
+                          <span>
+                            {item.quantity}x {item.name} ({item.colorName}, {item.size})
+                          </span>
+                          <span className="font-mono-nums font-semibold">
+                            ${(item.price * item.quantity).toLocaleString('es-MX')}
+                          </span>
+                        </div>
+                      ))}
+                      <div className="flex justify-between border-t border-zinc-100 pt-2 font-display text-sm font-bold text-zinc-900 tabular-nums">
+                        <span>Total del pedido</span>
+                        <span className="text-[#E60023]">${order.total.toLocaleString('es-MX')} MXN</span>
+                      </div>
+                    </div>
+                  </div>
                 ))}
               </div>
             )}
           </div>
         )}
 
-        {activeTab === 'import' && (
-          <div className="space-y-6">
-            {/* URL Input Box */}
-            <div className="border border-zinc-200 bg-white p-5">
-              <label className="block text-xs font-bold uppercase tracking-wider text-zinc-800">
-                Pega el link del producto de TU proveedor
-              </label>
+        {/* SECTION 3: CONFIGURACIÓN */}
+        {activeSection === 'configuracion' && (
+          <form onSubmit={handleSaveConfig} className="space-y-6 border border-zinc-200 bg-white p-5 sm:p-6">
+            <div>
+              <h2 className="font-display text-lg font-bold text-zinc-900">
+                Configuración General de la Tienda
+              </h2>
               <p className="mt-1 text-xs text-zinc-500">
-                Compatible con enlaces de Shopify, Mercado Libre, Amazon o páginas de proveedores propios. Los enlaces de SHEIN están bloqueados.
+                Cualquier cambio guardado aquí actualiza la tienda en todos los celulares al instante.
               </p>
-
-              <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                <div className="relative flex-1">
-                  <Link2 className="absolute left-3 top-3 h-4 w-4 text-zinc-400" />
-                  <input
-                    type="url"
-                    value={urlInput}
-                    onChange={(e) => setUrlInput(e.target.value)}
-                    placeholder="https://mitiendaproveedor.myshopify.com/products/vestido-lino"
-                    className="h-11 w-full border border-zinc-300 bg-white pl-9 pr-3 text-sm focus:border-black focus:outline-none"
-                  />
-                </div>
-                <button
-                  type="button"
-                  disabled={extracting}
-                  onClick={() => handleExtractUrl()}
-                  className="flex h-11 items-center justify-center gap-2 bg-black px-6 text-xs font-bold tracking-wide text-white hover:bg-zinc-800 disabled:opacity-60 whitespace-nowrap"
-                >
-                  {extracting ? (
-                    <>
-                      <RefreshCw className="h-4 w-4 animate-spin" />
-                      Extrayendo datos...
-                    </>
-                  ) : (
-                    'Extraer Producto'
-                  )}
-                </button>
-              </div>
-
-              {/* Quick Sample Links */}
-              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-zinc-500">Pruebas rápidas:</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const u = 'https://proveedormoda.myshopify.com/products/vestido-midi-lino-oliva';
-                    setUrlInput(u);
-                    handleExtractUrl(u);
-                  }}
-                  className="border border-zinc-300 bg-white px-2.5 py-1 font-medium text-zinc-700 hover:border-black hover:text-black"
-                >
-                  Ejemplo Shopify
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const u = 'https://articulo.mercadolibre.com.mx/MLM-2948102-blazer-sastre-premium';
-                    setUrlInput(u);
-                    handleExtractUrl(u);
-                  }}
-                  className="border border-zinc-300 bg-white px-2.5 py-1 font-medium text-zinc-700 hover:border-black hover:text-black"
-                >
-                  Ejemplo Mercado Libre
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const u = 'https://www.amazon.com.mx/dp/B09CAMISA-LINO-HOMBRE';
-                    setUrlInput(u);
-                    handleExtractUrl(u);
-                  }}
-                  className="border border-zinc-300 bg-white px-2.5 py-1 font-medium text-zinc-700 hover:border-black hover:text-black"
-                >
-                  Ejemplo Amazon
-                </button>
-              </div>
-
-              {extractError && (
-                <div className="mt-3 flex items-start gap-2 border border-red-200 bg-red-50 p-3 text-xs text-[#E60023]">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{extractError}</span>
-                </div>
-              )}
-
-              {publishedSuccess && (
-                <div className="mt-3 flex items-start gap-2 border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-800">
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{publishedSuccess}</span>
-                </div>
-              )}
             </div>
 
-            {/* Extracted Draft Editor & Profit Calculator */}
-            {draft && (
-              <form onSubmit={handlePublish} className="space-y-5 border border-zinc-200 bg-white p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-3">
-                  <div>
-                    <span className="text-xs font-bold uppercase tracking-wider text-zinc-500">
-                      Vista Previa Extraída · {draft.platform}
-                    </span>
-                    {draft.note && <p className="mt-0.5 text-xs text-zinc-600">{draft.note}</p>}
-                  </div>
-                  <span
-                    className={`px-2.5 py-1 text-xs font-bold ${
-                      draft.inStock ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-[#E60023]'
-                    }`}
-                  >
-                    {draft.inStock ? 'Stock Disponible' : 'Agotado en Proveedor'}
-                  </span>
-                </div>
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700">Nombre de la tienda</label>
+                <input
+                  required
+                  type="text"
+                  value={configDraft.storeName}
+                  onChange={(e) => setConfigDraft({ ...configDraft, storeName: e.target.value })}
+                  className="mt-1 h-10 w-full border border-zinc-300 px-3 text-sm font-bold focus:border-black focus:outline-none"
+                />
+              </div>
 
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <div className="space-y-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-700">Nombre del producto</label>
-                      <input
-                        required
-                        type="text"
-                        value={draft.name}
-                        onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                        className="mt-1 h-10 w-full border border-zinc-300 px-3 text-sm focus:border-black focus:outline-none"
-                      />
-                    </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700">
+                  WhatsApp de la tienda (código país + número)
+                </label>
+                <input
+                  type="text"
+                  value={configDraft.whatsappNumber}
+                  onChange={(e) => setConfigDraft({ ...configDraft, whatsappNumber: e.target.value })}
+                  placeholder="525512345678"
+                  className="mt-1 h-10 w-full border border-zinc-300 px-3 font-mono-nums text-sm focus:border-black focus:outline-none"
+                />
+              </div>
 
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-700">Descripción</label>
-                      <textarea
-                        rows={3}
-                        value={draft.description}
-                        onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-                        className="mt-1 w-full border border-zinc-300 p-2.5 text-sm focus:border-black focus:outline-none"
-                      />
-                    </div>
+              <div className="md:col-span-2">
+                <label className="block text-xs font-semibold text-zinc-700">
+                  Texto de barra superior negra
+                </label>
+                <input
+                  type="text"
+                  value={configDraft.promoBarText}
+                  onChange={(e) => setConfigDraft({ ...configDraft, promoBarText: e.target.value })}
+                  className="mt-1 h-10 w-full border border-zinc-300 px-3 text-sm focus:border-black focus:outline-none"
+                />
+              </div>
 
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-semibold text-zinc-700">Categoría REYNA G</label>
-                        <select
-                          value={draft.category}
-                          onChange={(e) => setDraft({ ...draft, category: e.target.value as StoreCategory })}
-                          className="mt-1 h-10 w-full border border-zinc-300 bg-white px-2.5 text-sm focus:border-black focus:outline-none"
-                        >
-                          <option value="Mujer">Mujer</option>
-                          <option value="Hombre">Hombre</option>
-                          <option value="Niños">Niños</option>
-                          <option value="Zapatos">Zapatos</option>
-                          <option value="Accesorios">Accesorios</option>
-                        </select>
-                      </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700">Etiqueta del banner</label>
+                <input
+                  type="text"
+                  value={configDraft.bannerBadge}
+                  onChange={(e) => setConfigDraft({ ...configDraft, bannerBadge: e.target.value })}
+                  className="mt-1 h-10 w-full border border-zinc-300 px-3 text-sm focus:border-black focus:outline-none"
+                />
+              </div>
 
-                      <div>
-                        <label className="block text-xs font-semibold text-zinc-700">Silueta Studio (si sin foto)</label>
-                        <select
-                          value={draft.garmentType}
-                          onChange={(e) => setDraft({ ...draft, garmentType: e.target.value as GarmentType })}
-                          className="mt-1 h-10 w-full border border-zinc-300 bg-white px-2.5 text-sm focus:border-black focus:outline-none"
-                        >
-                          <option value="dress">Vestido</option>
-                          <option value="blouse">Blusa</option>
-                          <option value="shirt">Camisa</option>
-                          <option value="pants">Pantalón</option>
-                          <option value="blazer-set">Conjunto Sastre</option>
-                          <option value="heels">Zapatos / Tacones</option>
-                          <option value="sneakers">Tenis</option>
-                          <option value="bag">Bolso</option>
-                        </select>
-                      </div>
-                    </div>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700">Título del banner principal</label>
+                <input
+                  type="text"
+                  value={configDraft.bannerTitle}
+                  onChange={(e) => setConfigDraft({ ...configDraft, bannerTitle: e.target.value })}
+                  className="mt-1 h-10 w-full border border-zinc-300 px-3 text-sm focus:border-black focus:outline-none"
+                />
+              </div>
 
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-700">Tallas detectadas / disponibles</label>
-                      <div className="mt-1.5 flex flex-wrap gap-2">
-                        {ALL_SIZES.map((sz) => (
-                          <button
-                            key={sz}
-                            type="button"
-                            onClick={() => handleToggleSize(sz)}
-                            className={`h-8 w-11 border text-xs font-bold ${
-                              draft.sizes.includes(sz)
-                                ? 'border-black bg-black text-white'
-                                : 'border-zinc-300 bg-white text-zinc-500'
-                            }`}
-                          >
-                            {sz}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
+              <div className="md:col-span-2">
+                <label className="block text-xs font-semibold text-zinc-700">Subtítulo del banner</label>
+                <input
+                  type="text"
+                  value={configDraft.bannerSubtitle}
+                  onChange={(e) => setConfigDraft({ ...configDraft, bannerSubtitle: e.target.value })}
+                  className="mt-1 h-10 w-full border border-zinc-300 px-3 text-sm focus:border-black focus:outline-none"
+                />
+              </div>
 
-                  <div className="space-y-4">
-                    <div className="border border-zinc-200 bg-zinc-50 p-4">
-                      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-zinc-900">
-                        <TrendingUp className="h-4 w-4" />
-                        Calculadora de Ganancia Automática
-                      </div>
+              <div className="md:col-span-2">
+                <label className="block text-xs font-semibold text-zinc-700">
+                  URL de foto del banner principal
+                </label>
+                <input
+                  type="text"
+                  value={configDraft.bannerImage}
+                  onChange={(e) => setConfigDraft({ ...configDraft, bannerImage: e.target.value })}
+                  className="mt-1 h-10 w-full border border-zinc-300 px-3 font-mono-nums text-xs focus:border-black focus:outline-none"
+                />
+              </div>
 
-                      <div className="mt-3 grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-xs font-semibold text-zinc-700">
-                            Costo Proveedor ($)
-                          </label>
-                          <input
-                            type="number"
-                            min={1}
-                            value={draft.supplierPrice}
-                            onChange={(e) =>
-                              setDraft({ ...draft, supplierPrice: Math.max(1, Number(e.target.value)) })
-                            }
-                            className="mt-1 h-10 w-full border border-zinc-300 bg-white px-3 text-sm font-semibold tabular-nums focus:border-black focus:outline-none"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-zinc-700">
-                            Tu Ganancia (%)
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            max={500}
-                            value={draft.profitMarginPct}
-                            onChange={(e) =>
-                              setDraft({ ...draft, profitMarginPct: Math.max(0, Number(e.target.value)) })
-                            }
-                            className="mt-1 h-10 w-full border border-zinc-300 bg-white px-3 text-sm font-semibold tabular-nums focus:border-black focus:outline-none"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="mt-2.5 flex flex-wrap gap-1.5">
-                        {[20, 30, 50, 80, 100].map((pct) => (
-                          <button
-                            key={pct}
-                            type="button"
-                            onClick={() => setDraft({ ...draft, profitMarginPct: pct })}
-                            className={`border px-2.5 py-1 text-xs font-bold tabular-nums ${
-                              draft.profitMarginPct === pct
-                                ? 'border-black bg-black text-white'
-                                : 'border-zinc-300 bg-white text-zinc-700 hover:border-black'
-                            }`}
-                          >
-                            +{pct}%
-                          </button>
-                        ))}
-                      </div>
-
-                      <div className="mt-4 flex items-baseline justify-between border-t border-zinc-200 pt-3 tabular-nums">
-                        <div>
-                          <p className="text-[11px] text-zinc-500">Precio final en REYNA G</p>
-                          <p className="font-display text-2xl font-extrabold text-[#E60023]">
-                            ${computedFinalPrice.toLocaleString('es-MX')} MXN
-                          </p>
-                        </div>
-                        <div className="text-right">
-                          <p className="text-[11px] text-zinc-500">Tu ganancia neta</p>
-                          <p className="text-sm font-bold text-emerald-700">
-                            +${computedProfitMxn.toLocaleString('es-MX')} MXN
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-700">
-                        Fotos extraídas (una URL por línea, opcional)
-                      </label>
-                      <textarea
-                        rows={3}
-                        value={draft.imagesText}
-                        onChange={(e) => setDraft({ ...draft, imagesText: e.target.value })}
-                        placeholder="https://... (si está vacío, REYNA G genera la silueta studio automática)"
-                        className="mt-1 w-full border border-zinc-300 p-2.5 font-mono-nums text-xs focus:border-black focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex justify-end gap-3 border-t border-zinc-100 pt-4">
-                  <button
-                    type="button"
-                    onClick={() => setDraft(null)}
-                    className="border border-zinc-300 px-5 py-2.5 text-xs font-bold text-zinc-700 hover:border-black"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="submit"
-                    className="flex items-center gap-2 bg-[#E60023] px-6 py-2.5 text-xs font-bold tracking-wide text-white hover:bg-red-700"
-                  >
-                    <Plus className="h-4 w-4" />
-                    Publicar en mi Tienda REYNA G
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        )}
-
-        {activeTab === 'sync' && (
-          <div className="space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-4 border border-zinc-200 bg-white p-4">
-              <div className="flex items-center gap-3">
-                <Clock className="h-5 w-5 text-black" />
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-zinc-900">
-                    Verificación Automática cada 3 Horas
-                  </p>
-                  <p className="text-xs text-zinc-600">
-                    Próxima revisión automática en{' '}
-                    <strong className="font-mono-nums text-black">{formatCountdown(secondsToNextSync)}</strong>
-                  </p>
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700">Color principal (botones/marca)</label>
+                <div className="mt-1 flex items-center gap-2">
+                  <input
+                    type="color"
+                    value={configDraft.primaryColor}
+                    onChange={(e) => setConfigDraft({ ...configDraft, primaryColor: e.target.value })}
+                    className="h-10 w-14 cursor-pointer border border-zinc-300 p-0.5"
+                  />
+                  <input
+                    type="text"
+                    value={configDraft.primaryColor}
+                    onChange={(e) => setConfigDraft({ ...configDraft, primaryColor: e.target.value })}
+                    className="h-10 flex-1 border border-zinc-300 px-3 font-mono-nums text-xs"
+                  />
                 </div>
               </div>
 
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700">Color de acento (ofertas/precios)</label>
+                <div className="mt-1 flex items-center gap-2">
+                  <input
+                    type="color"
+                    value={configDraft.accentColor}
+                    onChange={(e) => setConfigDraft({ ...configDraft, accentColor: e.target.value })}
+                    className="h-10 w-14 cursor-pointer border border-zinc-300 p-0.5"
+                  />
+                  <input
+                    type="text"
+                    value={configDraft.accentColor}
+                    onChange={(e) => setConfigDraft({ ...configDraft, accentColor: e.target.value })}
+                    className="h-10 flex-1 border border-zinc-300 px-3 font-mono-nums text-xs"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700">
+                  Mínimo para Envío Gratis ($)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={configDraft.freeShippingThreshold}
+                  onChange={(e) =>
+                    setConfigDraft({ ...configDraft, freeShippingThreshold: Number(e.target.value) })
+                  }
+                  className="mt-1 h-10 w-full border border-zinc-300 px-3 font-mono-nums text-sm"
+                />
+              </div>
+            </div>
+
+            {configMessage && (
+              <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{configMessage}</span>
+              </div>
+            )}
+
+            <div className="flex justify-end border-t border-zinc-100 pt-4">
+              <button
+                type="submit"
+                disabled={savingConfig}
+                className="flex h-11 items-center gap-2 bg-black px-6 text-xs font-bold tracking-wide text-white hover:bg-zinc-800 disabled:opacity-50"
+              >
+                <Save className="h-4 w-4" />
+                {savingConfig ? 'Guardando...' : 'Guardar Configuración en Firebase'}
+              </button>
+            </div>
+          </form>
+        )}
+      </main>
+
+      {/* Add / Edit Product Modal */}
+      {productModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={() => setProductModalOpen(false)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto bg-white p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-zinc-200 pb-3">
+              <h2 className="font-display text-lg font-bold">
+                {productForm.id ? 'Editar Producto' : 'Agregar Nuevo Producto'}
+              </h2>
               <button
                 type="button"
-                disabled={syncing || supplierProducts.length === 0}
-                onClick={() => onManualSyncNow(authToken)}
-                className="flex items-center gap-2 bg-black px-4 py-2.5 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50"
+                onClick={() => setProductModalOpen(false)}
+                className="p-1 text-zinc-500 hover:text-black"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                {syncing ? 'Verificando enlaces...' : 'Verificar Links Ahora'}
+                <X className="h-5 w-5" />
               </button>
             </div>
 
-            {supplierProducts.length === 0 ? (
-              <div className="border border-dashed border-zinc-300 bg-white py-10 text-center">
-                <p className="font-display text-base font-bold text-zinc-800">
-                  Aún no tienes productos vinculados a proveedores externos
-                </p>
-                <p className="mt-1 text-xs text-zinc-500">
-                  Ve a la pestaña "2. Importar por Link" para agregar un producto de Shopify, Mercado Libre o Amazon.
-                </p>
+            <form onSubmit={handleSaveProductModal} className="mt-4 space-y-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-zinc-700">Nombre</label>
+                  <input
+                    required
+                    type="text"
+                    value={productForm.name}
+                    onChange={(e) => setProductForm({ ...productForm, name: e.target.value })}
+                    className="mt-1 h-10 w-full border border-zinc-300 px-3 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700">SKU</label>
+                  <input
+                    type="text"
+                    value={productForm.sku}
+                    onChange={(e) => setProductForm({ ...productForm, sku: e.target.value })}
+                    className="mt-1 h-10 w-full border border-zinc-300 px-3 font-mono-nums text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700">Categoría</label>
+                  <select
+                    value={productForm.category}
+                    onChange={(e) =>
+                      setProductForm({ ...productForm, category: e.target.value as StoreCategory })
+                    }
+                    className="mt-1 h-10 w-full border border-zinc-300 bg-white px-2.5 text-sm"
+                  >
+                    <option value="Mujer">Mujer</option>
+                    <option value="Hombre">Hombre</option>
+                    <option value="Niños">Niños</option>
+                    <option value="Zapatos">Zapatos</option>
+                    <option value="Accesorios">Accesorios</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700">Precio Venta ($)</label>
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    value={productForm.price}
+                    onChange={(e) => setProductForm({ ...productForm, price: Number(e.target.value) })}
+                    className="mt-1 h-10 w-full border border-zinc-300 px-3 font-mono-nums text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700">Precio Tachado ($)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={productForm.oldPrice}
+                    onChange={(e) =>
+                      setProductForm({ ...productForm, oldPrice: Number(e.target.value) })
+                    }
+                    className="mt-1 h-10 w-full border border-zinc-300 px-3 font-mono-nums text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700">Stock (unidades)</label>
+                  <input
+                    required
+                    type="number"
+                    min={0}
+                    value={productForm.stock}
+                    onChange={(e) => setProductForm({ ...productForm, stock: Number(e.target.value) })}
+                    className="mt-1 h-10 w-full border border-zinc-300 px-3 font-mono-nums text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-700">Color principal</label>
+                  <div className="mt-1 flex gap-2">
+                    <input
+                      type="color"
+                      value={productForm.colorHex}
+                      onChange={(e) => setProductForm({ ...productForm, colorHex: e.target.value })}
+                      className="h-10 w-12 border border-zinc-300 p-0.5"
+                    />
+                    <input
+                      type="text"
+                      value={productForm.colorName}
+                      onChange={(e) => setProductForm({ ...productForm, colorName: e.target.value })}
+                      className="h-10 flex-1 border border-zinc-300 px-2.5 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-zinc-700">Tallas</label>
+                  <div className="mt-1.5 flex flex-wrap gap-2">
+                    {ALL_SIZES.map((sz) => {
+                      const active = productForm.sizes.includes(sz);
+                      return (
+                        <button
+                          key={sz}
+                          type="button"
+                          onClick={() =>
+                            setProductForm({
+                              ...productForm,
+                              sizes: active
+                                ? productForm.sizes.filter((s) => s !== sz)
+                                : [...productForm.sizes, sz],
+                            })
+                          }
+                          className={`h-8 w-11 border text-xs font-bold ${
+                            active ? 'border-black bg-black text-white' : 'border-zinc-300 text-zinc-600'
+                          }`}
+                        >
+                          {sz}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-zinc-700">Descripción</label>
+                  <textarea
+                    rows={3}
+                    value={productForm.description}
+                    onChange={(e) => setProductForm({ ...productForm, description: e.target.value })}
+                    className="mt-1 w-full border border-zinc-300 p-2.5 text-sm"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-zinc-700">
+                    URLs de fotos (una por línea)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={productForm.imageUrl}
+                    onChange={(e) => setProductForm({ ...productForm, imageUrl: e.target.value })}
+                    placeholder="https://..."
+                    className="mt-1 w-full border border-zinc-300 p-2.5 font-mono-nums text-xs"
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-4 text-xs sm:col-span-2">
+                  <label className="inline-flex items-center gap-1.5 font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={productForm.isFlashSale}
+                      onChange={(e) =>
+                        setProductForm({ ...productForm, isFlashSale: e.target.checked })
+                      }
+                    />
+                    Oferta Flash
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={productForm.isBestSeller}
+                      onChange={(e) =>
+                        setProductForm({ ...productForm, isBestSeller: e.target.checked })
+                      }
+                    />
+                    Más Vendido
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={productForm.isNew}
+                      onChange={(e) => setProductForm({ ...productForm, isNew: e.target.checked })}
+                    />
+                    Novedad
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 border-t border-zinc-100 pt-4">
                 <button
                   type="button"
-                  onClick={() => setActiveTab('import')}
-                  className="mt-4 bg-black px-4 py-2 text-xs font-bold text-white"
+                  onClick={() => setProductModalOpen(false)}
+                  className="border border-zinc-300 px-4 py-2 text-xs font-bold text-zinc-700"
                 >
-                  Importar primer producto
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingProduct}
+                  className="bg-black px-5 py-2 text-xs font-bold text-white hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  {savingProduct ? 'Guardando...' : 'Guardar en Firebase'}
                 </button>
               </div>
-            ) : (
-              <div className="space-y-3">
-                {supplierProducts.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex flex-col justify-between gap-3 border border-zinc-200 bg-white p-4 sm:flex-row sm:items-center"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="font-bold text-zinc-900">{item.supplierMeta?.platform}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className={item.inStock ? 'font-semibold text-emerald-700' : 'font-semibold text-[#E60023]'}>
-                          {item.inStock ? 'En Stock' : 'Agotado'}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="text-zinc-500">
-                          Ganancia +{item.supplierMeta?.profitMarginPct}%
-                        </span>
-                      </div>
-                      <p className="mt-1 truncate text-sm font-bold text-zinc-900">{item.name}</p>
-                      <a
-                        href={item.supplierMeta?.sourceUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-0.5 inline-flex items-center gap-1 text-xs text-zinc-500 hover:text-black hover:underline"
-                      >
-                        <span className="max-w-xs truncate">{item.supplierMeta?.sourceUrl}</span>
-                        <ExternalLink className="h-3 w-3 shrink-0" />
-                      </a>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-4 tabular-nums">
-                      <div className="text-left sm:text-right">
-                        <p className="text-[11px] text-zinc-500">
-                          Costo: ${item.supplierMeta?.supplierBasePrice.toLocaleString('es-MX')}
-                        </p>
-                        <p className="font-display text-base font-bold text-[#E60023]">
-                          Tienda: ${item.price.toLocaleString('es-MX')}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onSimulateSupplierChange(item.id)}
-                          className="border border-zinc-300 px-3 py-1.5 text-xs font-semibold text-zinc-800 hover:border-black"
-                          title="Simula un cambio de precio o stock del proveedor para probar el aviso automático"
-                        >
-                          Simular Cambio
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteProduct(item.id)}
-                          aria-label={`Eliminar ${item.name}`}
-                          className="flex h-8 w-8 items-center justify-center border border-zinc-200 text-zinc-500 hover:border-red-300 hover:text-[#E60023]"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="border border-zinc-200 bg-white p-4">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-700">
-                Historial de Avisos y Actualizaciones Automáticas
-              </h3>
-              {syncAlerts.length === 0 ? (
-                <p className="mt-2 text-xs text-zinc-500">
-                  Sin cambios detectados todavía. Cuando el precio o stock de un proveedor cambie, el sistema actualizará tu tienda automáticamente y lo registrará aquí.
-                </p>
-              ) : (
-                <div className="mt-2 space-y-2">
-                  {syncAlerts.map((alert) => (
-                    <div
-                      key={alert.id}
-                      className="flex items-start justify-between gap-3 border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs"
-                    >
-                      <div>
-                        <span className="font-bold text-zinc-900">{alert.productName}: </span>
-                        <span className="text-zinc-700">{alert.message}</span>
-                      </div>
-                      <span className="shrink-0 font-mono-nums text-[11px] text-zinc-500">
-                        {new Date(alert.timestamp).toLocaleTimeString('es-MX', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            </form>
           </div>
-        )}
-
-        {activeTab === 'export' && (
-          <div className="border border-zinc-200 bg-white p-6">
-            <h3 className="font-display text-lg font-bold text-zinc-900">
-              Descargar Versión en un Solo Archivo HTML, CSS y JavaScript
-            </h3>
-            <p className="mt-2 max-w-2xl text-sm text-zinc-600">
-              Genera un archivo único (<code>reyna-g-tienda.html</code>) con todo tu catálogo actual ({products.length} productos, incluidos los que importaste de tus proveedores), buscador, filtros por categoría, modal de producto y bolsa de compras con envío gratis desde $1,500 MXN.
-            </p>
-            <button
-              type="button"
-              onClick={() => downloadSingleHtmlStore(products)}
-              className="mt-5 inline-flex items-center gap-2 bg-black px-6 py-3 text-xs font-bold tracking-wide text-white hover:bg-zinc-800"
-            >
-              <Download className="h-4 w-4" />
-              Descargar reyna-g-tienda.html
-            </button>
-          </div>
-        )}
-      </main>
+        </div>
+      )}
     </div>
   );
 };

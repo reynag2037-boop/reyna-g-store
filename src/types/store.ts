@@ -30,6 +30,7 @@ export interface Product {
   price: number;
   oldPrice: number;
   discount: number;
+  stock: number;
   rating: number;
   reviewsCount: number;
   soldLabel: string;
@@ -41,15 +42,7 @@ export interface Product {
   isNew?: boolean;
   images: string[];
   garmentType: GarmentType;
-  // Supplier sync metadata (optional, for products imported via Admin Link Importer)
-  supplierMeta?: {
-    sourceUrl: string;
-    platform: 'Shopify' | 'Mercado Libre' | 'Amazon' | 'Proveedor';
-    supplierBasePrice: number;
-    profitMarginPct: number;
-    lastCheckedAt: string;
-    autoSyncEnabled: boolean;
-  };
+  updatedAt?: string;
 }
 
 export interface CartItem {
@@ -65,11 +58,44 @@ export interface CartItem {
   garmentType: GarmentType;
 }
 
-export interface SyncAlert {
-  id: string;
+export interface StoreSettings {
+  storeName: string;
+  promoBarText: string;
+  bannerBadge: string;
+  bannerTitle: string;
+  bannerSubtitle: string;
+  bannerImage: string;
+  primaryColor: string;
+  accentColor: string;
+  whatsappNumber: string;
+  freeShippingThreshold: number;
+  updatedAt?: string;
+}
+
+export type OrderStatus = 'Pendiente' | 'Pagado' | 'Enviado' | 'Entregado' | 'Cancelado';
+
+export interface OrderItem {
   productId: string;
-  productName: string;
-  timestamp: string;
-  type: 'price' | 'stock' | 'ok';
-  message: string;
+  name: string;
+  price: number;
+  quantity: number;
+  size: string;
+  colorName: string;
+}
+
+export interface OrderRecord {
+  id: string;
+  orderNumber: string;
+  customerName: string;
+  customerPhone: string;
+  customerAddress: string;
+  customerZip: string;
+  items: OrderItem[];
+  subtotal: number;
+  discountAmount: number;
+  couponCode: string | null;
+  shippingCost: number;
+  total: number;
+  status: OrderStatus;
+  createdAt: string;
 }

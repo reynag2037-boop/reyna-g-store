@@ -17,7 +17,7 @@ export function downloadSingleHtmlStore(products: Product[]) {
       sizes: p.sizes,
       colors: p.colors,
       inStock: p.inStock,
-      images: p.images,
+      images: p.images.filter((u) => /^https?:\/\//i.test(u) || u.startsWith('/')),
     }))
   ).replace(/</g, '\\u003c');
 
@@ -93,8 +93,8 @@ export function downloadSingleHtmlStore(products: Product[]) {
     let activeCat = 'Todo';
     let cart = [];
 
-    function escHtml(val) {
-      return String(val == null ? '' : val)
+    function esc(str) {
+      return String(str ?? '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
@@ -102,44 +102,49 @@ export function downloadSingleHtmlStore(products: Product[]) {
         .replace(/'/g, '&#39;');
     }
 
-    function safeImgUrl(url) {
-      var s = String(url || '').trim();
-      if (/^https?:\/\//i.test(s) || (s.startsWith('/') && !s.startsWith('//'))) return escHtml(s);
-      return '';
+    function safeImg(u) {
+      return (typeof u === 'string' && (u.startsWith('https://') || u.startsWith('http://') || u.startsWith('/'))) ? esc(u) : '';
     }
 
     function renderCats() {
-      document.getElementById('cats').innerHTML = CATEGORIES.map(c =>
-        '<button class="cat-btn '+(c===activeCat?'active':'')+'" onclick="activeCat=\\''+c+'\\';renderCats();render()">'+escHtml(c)+'</button>'
-      ).join('');
+      const nav = document.getElementById('cats');
+      nav.innerHTML = '';
+      CATEGORIES.forEach(c => {
+        const b = document.createElement('button');
+        b.className = 'cat-btn' + (c === activeCat ? ' active' : '');
+        b.textContent = c;
+        b.onclick = () => { activeCat = c; renderCats(); render(); };
+        nav.appendChild(b);
+      });
     }
 
     function render() {
       const q = document.getElementById('q').value.toLowerCase();
       const list = PRODUCTS.filter(p => (activeCat==='Todo' || p.category===activeCat) && (p.name.toLowerCase().includes(q) || p.description.toLowerCase().includes(q)));
-      document.getElementById('grid').innerHTML = list.map(p =>
-        '<div class="card" onclick="openPdp(\\''+escHtml(p.id)+'\\')">' +
+      document.getElementById('grid').innerHTML = list.map(p => {
+        const imgUrl = p.images && p.images[0] ? safeImg(p.images[0]) : '';
+        return '<div class="card" onclick="openPdp(\\''+esc(p.id)+'\\')">' +
           '<div class="thumb">' +
-            (p.images && p.images[0] && safeImgUrl(p.images[0]) ? '<img src="'+safeImgUrl(p.images[0])+'" alt="'+escHtml(p.name)+'" />' : '<span>'+escHtml(p.subcategory)+'</span>') +
-            '<span class="badge">-'+Number(p.discount || 0)+'%</span>' +
+            (imgUrl ? '<img src="'+imgUrl+'" alt="'+esc(p.name)+'" />' : '<span>'+esc(p.subcategory)+'</span>') +
+            '<span class="badge">-'+Number(p.discount)+'%</span>' +
           '</div>' +
-          '<div class="title">'+escHtml(p.name)+'</div>' +
-          '<div class="price-row"><span class="price">$'+Number(p.price || 0)+'</span><span class="old">$'+Number(p.oldPrice || 0)+'</span></div>' +
-          '<div class="meta">★ '+Number(p.rating || 0)+' · '+escHtml(p.soldLabel)+'</div>' +
-        '</div>'
-      ).join('');
+          '<div class="title">'+esc(p.name)+'</div>' +
+          '<div class="price-row"><span class="price">$'+Number(p.price)+'</span><span class="old">$'+Number(p.oldPrice)+'</span></div>' +
+          '<div class="meta">★ '+Number(p.rating)+' · '+esc(p.soldLabel)+'</div>' +
+        '</div>';
+      }).join('');
     }
 
     function openPdp(id) {
       const p = PRODUCTS.find(x => x.id === id);
       if (!p) return;
       document.getElementById('pdpBody').innerHTML =
-        '<h2 style="margin-bottom:8px">'+escHtml(p.name)+'</h2>' +
-        '<p style="color:#e60023;font-size:22px;font-weight:800">$'+Number(p.price || 0)+' MXN <span style="color:#a1a1aa;font-size:14px;text-decoration:line-through">$'+Number(p.oldPrice || 0)+'</span></p>' +
-        '<p style="margin:12px 0;color:#52525b;font-size:14px">'+escHtml(p.description)+'</p>' +
-        '<p style="font-size:13px;font-weight:700;margin-bottom:6px">Tallas: '+escHtml((p.sizes || []).join(', '))+'</p>' +
+        '<h2 style="margin-bottom:8px">'+esc(p.name)+'</h2>' +
+        '<p style="color:#e60023;font-size:22px;font-weight:800">$'+Number(p.price)+' MXN <span style="color:#a1a1aa;font-size:14px;text-decoration:line-through">$'+Number(p.oldPrice)+'</span></p>' +
+        '<p style="margin:12px 0;color:#52525b;font-size:14px">'+esc(p.description)+'</p>' +
+        '<p style="font-size:13px;font-weight:700;margin-bottom:6px">Tallas: '+esc(p.sizes.join(', '))+'</p>' +
         '<div style="display:flex;gap:8px;margin-top:16px">' +
-          '<button class="btn" onclick="addCart(\\''+escHtml(p.id)+'\\')">Agregar al carrito</button>' +
+          '<button class="btn" onclick="addCart(\\''+esc(p.id)+'\\')">Agregar al carrito</button>' +
           '<button class="btn" style="background:#e4e4e7;color:#111" onclick="document.getElementById(\\'pdp\\').classList.remove(\\'open\\')">Cerrar</button>' +
         '</div>';
       document.getElementById('pdp').classList.add('open');
@@ -149,7 +154,7 @@ export function downloadSingleHtmlStore(products: Product[]) {
       const p = PRODUCTS.find(x => x.id === id);
       if (!p) return;
       cart.push({ id: p.id, name: p.name, price: p.price });
-      document.getElementById('cartCount').textContent = cart.length;
+      document.getElementById('cartCount').textContent = String(cart.length);
       document.getElementById('pdp').classList.remove('open');
       openCart();
     }
@@ -160,7 +165,7 @@ export function downloadSingleHtmlStore(products: Product[]) {
       document.getElementById('cartBody').innerHTML =
         '<h2>Tu Bolsa REYNA G</h2>' +
         (cart.length === 0 ? '<p style="margin:16px 0">Tu bolsa está vacía.</p>' :
-          '<ul style="margin:12px 0;padding-left:18px">' + cart.map(i => '<li style="margin:6px 0">'+escHtml(i.name)+' — $'+Number(i.price || 0)+'</li>').join('') + '</ul>' +
+          '<ul style="margin:12px 0;padding-left:18px">' + cart.map(i => '<li style="margin:6px 0">'+esc(i.name)+' — $'+Number(i.price)+'</li>').join('') + '</ul>' +
           '<p>Subtotal: $'+sub+' MXN</p>' +
           '<p>Envío: '+(ship===0?'GRATIS':'$'+ship+' MXN')+'</p>' +
           '<p style="font-size:18px;font-weight:800;margin-top:8px">Total: $'+(sub+ship)+' MXN</p>') +

@@ -8,22 +8,15 @@ import {
   Bell,
   Truck,
   ChevronRight,
+  MessageCircle,
 } from 'lucide-react';
-import {
-  HERO_BANNER_IMAGE,
-  INITIAL_PRODUCTS,
-  FREE_SHIPPING_THRESHOLD,
-} from './data/products';
-import { CartItem, Product, ProductColor, StoreCategory, SyncAlert } from './types/store';
+import { DEFAULT_STORE_SETTINGS, INITIAL_PRODUCTS } from './data/products';
+import { CartItem, Product, ProductColor, StoreCategory, StoreSettings } from './types/store';
+import { subscribeToProducts, subscribeToStoreSettings } from './services/storeFirestore';
 import { ProductCard } from './components/ProductCard';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { CartDrawer } from './components/CartDrawer';
 import { AdminPortal } from './components/AdminPortal';
-
-const STORAGE_PRODUCTS_KEY = 'reynag_products_v1';
-const STORAGE_CART_KEY = 'reynag_cart_v1';
-const STORAGE_ALERTS_KEY = 'reynag_sync_alerts_v1';
-const THREE_HOURS_SEC = 3 * 60 * 60;
 
 const CATEGORIES: Array<'Todo' | StoreCategory> = [
   'Todo',
@@ -45,47 +38,34 @@ const COLOR_FILTERS = [
   { label: 'Rosa', match: 'rosa', hex: '#D99BA5' },
 ];
 
+function resolveGitHubPagesRedirect(): void {
+  const params = new URLSearchParams(window.location.search);
+  const p = params.get('p');
+  if (p) {
+    const cleanTarget = p.replace(/\/+$/, '') || '/';
+    window.history.replaceState(null, '', cleanTarget);
+  }
+}
+
+function checkIsAdminPath(): boolean {
+  const cleanPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+  const cleanHash = window.location.hash.replace(/\/+$/, '').toLowerCase();
+  return cleanPath === '/admin' || cleanPath.endsWith('/admin') || cleanHash === '#/admin';
+}
+
 export default function App() {
-  // Catalog state persisted in localStorage
-  const [products, setProducts] = useState<Product[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_PRODUCTS_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {
-      // Fallback to initial catalog
-    }
-    return INITIAL_PRODUCTS;
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => {
+    resolveGitHubPagesRedirect();
+    return checkIsAdminPath();
   });
 
-  // Cart state persisted in localStorage
-  const [cart, setCart] = useState<CartItem[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_CART_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return [];
-  });
+  // Real-time Firestore state (zero localStorage)
+  const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
+  const [storeSettings, setStoreSettings] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
+  const [firestoreRulesMissing, setFirestoreRulesMissing] = useState(false);
+  const [cart, setCart] = useState<CartItem[]>([]);
 
-  // Supplier sync alerts persisted
-  const [syncAlerts, setSyncAlerts] = useState<SyncAlert[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_ALERTS_KEY);
-      if (saved) return JSON.parse(saved);
-    } catch {
-      // ignore
-    }
-    return [];
-  });
-
-  // UI state
+  // Storefront UI state
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<'Todo' | StoreCategory>('Todo');
   const [selectedSizeFilter, setSelectedSizeFilter] = useState<string>('Todas');
@@ -95,68 +75,63 @@ export default function App() {
   const [showFiltersMobile, setShowFiltersMobile] = useState(false);
   const [showcaseTab, setShowcaseTab] = useState<'bestsellers' | 'new'>('bestsellers');
 
-  // Private /admin route detection (SPA routing)
-  const [pathname, setPathname] = useState<string>(() => window.location.pathname);
-  const [adminAuthToken, setAdminAuthToken] = useState<string | null>(null);
-
-  useEffect(() => {
-    const handlePopState = () => {
-      setPathname(window.location.pathname);
-    };
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
-
-  const isAdminRoute = pathname === '/admin' || pathname.startsWith('/admin/');
-
-  const navigateToStorefront = useCallback(() => {
-    window.history.pushState({}, '', '/');
-    setPathname('/');
-    setAdminAuthToken(null);
-  }, []);
-
   // Modals & Drawers
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Flash Sale Countdown (starts at 04h 42m 19s)
+  // Flash Sale Countdown
   const [flashSeconds, setFlashSeconds] = useState(4 * 3600 + 42 * 60 + 19);
 
-  // 3-Hour Auto Supplier Sync Countdown (active only inside authenticated /admin)
-  const [secondsToNextSync, setSecondsToNextSync] = useState(THREE_HOURS_SEC);
-  const [syncing, setSyncing] = useState(false);
-
-  // Persist changes
+  // Sync route changes (/admin & #/admin)
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_PRODUCTS_KEY, JSON.stringify(products));
-    } catch {
-      // ignore quota errors
-    }
-  }, [products]);
+    const syncRoute = () => setIsAdminRoute(checkIsAdminPath());
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
+  }, []);
 
+  // Subscribe to real-time Store Settings & Products in Firestore
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_CART_KEY, JSON.stringify(cart));
-    } catch {
-      // ignore
-    }
-  }, [cart]);
+    const unsubSettings = subscribeToStoreSettings((settings, blocked) => {
+      setStoreSettings(settings);
+      if (blocked !== undefined) setFirestoreRulesMissing(blocked);
+    });
+    const unsubProducts = subscribeToProducts((list, fromFirestore, blocked) => {
+      if (blocked !== undefined && blocked) setFirestoreRulesMissing(true);
+      if (fromFirestore && list.length === 0 && !isAdminRoute) {
+        // Keep storefront graceful until admin seeds or adds first product
+        setProducts(INITIAL_PRODUCTS);
+      } else {
+        setProducts(list);
+      }
+    });
+    return () => {
+      unsubSettings();
+      unsubProducts();
+    };
+  }, [isAdminRoute]);
 
+  // Keep page <title> synced with storeName from Firebase
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_ALERTS_KEY, JSON.stringify(syncAlerts));
-    } catch {
-      // ignore
-    }
-  }, [syncAlerts]);
+    document.title = `${storeSettings.storeName} — Tienda Online de Moda`;
+  }, [storeSettings.storeName]);
+
+  const navigateToStore = useCallback(() => {
+    const basePath = window.location.pathname.replace(/\/admin\/?$/i, '/') || '/';
+    window.history.pushState({}, '', basePath);
+    if (window.location.hash) window.location.hash = '';
+    setIsAdminRoute(false);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     setTimeout(() => {
       setToastMessage((curr) => (curr === msg ? null : curr));
-    }, 3400);
+    }, 3200);
   }, []);
 
   // Flash Sale Timer
@@ -167,165 +142,6 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
-  // Run supplier link verification against server (requires authenticated admin Bearer token)
-  const runSupplierSync = useCallback(
-    async (tokenOverride?: string) => {
-      const token = tokenOverride ?? adminAuthToken;
-      if (!token) return;
-
-      const linked = products.filter((p) => p.supplierMeta?.autoSyncEnabled);
-      if (linked.length === 0) {
-        setSecondsToNextSync(THREE_HOURS_SEC);
-        return;
-      }
-
-      setSyncing(true);
-      try {
-        const resp = await fetch('/api/sync-supplier-links', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            items: linked.map((p) => ({
-              id: p.id,
-              supplierUrl: p.supplierMeta!.sourceUrl,
-              supplierBasePrice: p.supplierMeta!.supplierBasePrice,
-              inStock: p.inStock,
-            })),
-          }),
-        });
-
-        if (resp.ok) {
-          const data = await resp.json();
-          const updates: Array<{
-            id: string;
-            checked: boolean;
-            changed: boolean;
-            newSupplierPrice?: number;
-            newInStock?: boolean;
-          }> = data.updates || [];
-
-          const newAlerts: SyncAlert[] = [];
-          setProducts((prev) =>
-            prev.map((prod) => {
-              const upd = updates.find((u) => u.id === prod.id);
-              if (!upd || !upd.checked || !prod.supplierMeta) return prod;
-
-              const nextBase = upd.newSupplierPrice ?? prod.supplierMeta.supplierBasePrice;
-              const nextStock = upd.newInStock ?? prod.inStock;
-              const nextStorePrice = Math.round(nextBase * (1 + prod.supplierMeta.profitMarginPct / 100));
-
-              if (upd.changed) {
-                const msgs: string[] = [];
-                if (nextBase !== prod.supplierMeta.supplierBasePrice) {
-                  msgs.push(
-                    `Precio proveedor $${prod.supplierMeta.supplierBasePrice} → $${nextBase} (Tienda: $${nextStorePrice})`
-                  );
-                }
-                if (nextStock !== prod.inStock) {
-                  msgs.push(nextStock ? 'Stock repuesto' : 'Marcado como Agotado');
-                }
-                newAlerts.push({
-                  id: `al-${Date.now()}-${prod.id}`,
-                  productId: prod.id,
-                  productName: prod.name,
-                  timestamp: new Date().toISOString(),
-                  type: nextStock !== prod.inStock ? 'stock' : 'price',
-                  message: msgs.join(' · '),
-                });
-              }
-
-              return {
-                ...prod,
-                price: nextStorePrice,
-                oldPrice:
-                  prod.discount > 0
-                    ? Math.round(nextStorePrice / (1 - prod.discount / 100))
-                    : nextStorePrice,
-                inStock: nextStock,
-                supplierMeta: {
-                  ...prod.supplierMeta,
-                  supplierBasePrice: nextBase,
-                  lastCheckedAt: new Date().toISOString(),
-                },
-              };
-            })
-          );
-
-          if (newAlerts.length > 0) {
-            setSyncAlerts((prev) => [...newAlerts, ...prev].slice(0, 30));
-            showToast(`Aviso Proveedor: ${newAlerts.length} producto(s) actualizados automáticamente.`);
-          } else {
-            showToast('Sincronización completada: todos los links están al día.');
-          }
-        }
-      } catch {
-        showToast('No se pudo conectar al verificador de enlaces.');
-      } finally {
-        setSyncing(false);
-        setSecondsToNextSync(THREE_HOURS_SEC);
-      }
-    },
-    [adminAuthToken, products, showToast]
-  );
-
-  // 3-Hour Auto Sync Countdown Timer (only runs when authenticated inside /admin)
-  useEffect(() => {
-    if (!isAdminRoute || !adminAuthToken) return;
-    const interval = setInterval(() => {
-      setSecondsToNextSync((prev) => {
-        if (prev <= 1) {
-          runSupplierSync();
-          return THREE_HOURS_SEC;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [isAdminRoute, adminAuthToken, runSupplierSync]);
-
-  const handleSimulateSupplierChange = (productId: string) => {
-    const target = products.find((p) => p.id === productId);
-    if (!target || !target.supplierMeta) return;
-
-    const oldCost = target.supplierMeta.supplierBasePrice;
-    const newCost = Math.round(oldCost * 1.15);
-    const newStorePrice = Math.round(newCost * (1 + target.supplierMeta.profitMarginPct / 100));
-    const toggleStock = target.inStock; // keep in stock or flip every 2nd click
-
-    setProducts((prev) =>
-      prev.map((p) =>
-        p.id === productId && p.supplierMeta
-          ? {
-              ...p,
-              price: newStorePrice,
-              oldPrice:
-                p.discount > 0 ? Math.round(newStorePrice / (1 - p.discount / 100)) : newStorePrice,
-              inStock: toggleStock,
-              supplierMeta: {
-                ...p.supplierMeta,
-                supplierBasePrice: newCost,
-                lastCheckedAt: new Date().toISOString(),
-              },
-            }
-          : p
-      )
-    );
-
-    const alertItem: SyncAlert = {
-      id: `sim-${Date.now()}`,
-      productId: target.id,
-      productName: target.name,
-      timestamp: new Date().toISOString(),
-      type: 'price',
-      message: `Proveedor cambió costo $${oldCost} → $${newCost}. Precio REYNA G actualizado a $${newStorePrice} (+${target.supplierMeta.profitMarginPct}%).`,
-    };
-    setSyncAlerts((prev) => [alertItem, ...prev].slice(0, 30));
-    showToast(`Actualización automática: ${target.name} ahora en $${newStorePrice} MXN`);
-  };
-
   // Cart Handlers
   const addToCart = (
     product: Product,
@@ -333,7 +149,7 @@ export default function App() {
     color: ProductColor,
     openCartDrawer = false
   ) => {
-    if (!product.inStock) return;
+    if (!product.inStock || product.stock <= 0) return;
     const key = `${product.id}-${size}-${color.name}`;
     setCart((prev) => {
       const existing = prev.find((i) => i.key === key);
@@ -420,6 +236,19 @@ export default function App() {
     return products.filter((p) => p.isNew).slice(0, 8);
   }, [products, showcaseTab]);
 
+  // --- Private /admin Route ---
+  if (isAdminRoute) {
+    return (
+      <AdminPortal
+        products={products}
+        storeSettings={storeSettings}
+        firestoreRulesMissing={firestoreRulesMissing}
+        onBackToStore={navigateToStore}
+      />
+    );
+  }
+
+  // --- Public Customer Storefront (Zero admin buttons, links, or login) ---
   const totalCartItems = cart.reduce((sum, i) => sum + i.quantity, 0);
   const hasActiveFilters =
     activeCategory !== 'Todo' ||
@@ -440,65 +269,27 @@ export default function App() {
   const flashH = String(Math.floor(flashSeconds / 3600)).padStart(2, '0');
   const flashM = String(Math.floor((flashSeconds % 3600) / 60)).padStart(2, '0');
   const flashS = String(flashSeconds % 60).padStart(2, '0');
-
-  // Render Private Admin Portal exclusively when accessed via /admin
-  if (isAdminRoute) {
-    return (
-      <>
-        <AdminPortal
-          products={products}
-          onPublishProduct={(newProd) => {
-            setProducts((prev) => [newProd, ...prev]);
-            showToast(`Publicado en REYNA G: ${newProd.name}`);
-          }}
-          onUpdateProduct={(updatedProd) => {
-            setProducts((prev) =>
-              prev.map((p) => (p.id === updatedProd.id ? updatedProd : p))
-            );
-            showToast(`Actualizado: ${updatedProd.name}`);
-          }}
-          onDeleteProduct={(id) => {
-            setProducts((prev) => prev.filter((p) => p.id !== id));
-            showToast('Producto eliminado del catálogo.');
-          }}
-          onManualSyncNow={runSupplierSync}
-          onSimulateSupplierChange={handleSimulateSupplierChange}
-          onAuthTokenChange={setAdminAuthToken}
-          onNavigateStorefront={navigateToStorefront}
-          syncing={syncing}
-          secondsToNextSync={secondsToNextSync}
-          syncAlerts={syncAlerts}
-        />
-
-        {toastMessage && (
-          <div className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 bg-black px-4 py-2.5 text-xs font-semibold text-white shadow-lg">
-            <Bell className="h-3.5 w-3.5 text-red-400" />
-            <span>{toastMessage}</span>
-          </div>
-        )}
-      </>
-    );
-  }
+  const cleanWhatsapp = (storeSettings.whatsappNumber || '').replace(/\D/g, '');
 
   return (
     <div className="min-h-screen bg-white text-zinc-900">
       {/* Slim Black Top Promo Bar */}
-      <div className="bg-black px-4 py-2 text-center text-[11px] font-semibold tracking-wider text-white sm:text-xs">
-        <span>ENVÍO GRATIS EN PEDIDOS DESDE ${FREE_SHIPPING_THRESHOLD.toLocaleString('es-MX')} MXN</span>
-        <span className="mx-2 text-zinc-500" aria-hidden="true">|</span>
-        <span className="text-red-400">CUPÓN: REYNA20 (-20%)</span>
+      <div
+        className="px-4 py-2 text-center text-[11px] font-semibold tracking-wider text-white sm:text-xs"
+        style={{ backgroundColor: storeSettings.primaryColor }}
+      >
+        <span>{storeSettings.promoBarText}</span>
       </div>
 
-      {/* Main Sticky Header */}
+      {/* Main Sticky Header — Customer Only */}
       <header className="sticky top-0 z-30 border-b border-zinc-200 bg-white">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:gap-6 sm:px-6">
-          {/* Brand Wordmark */}
           <button
             type="button"
             onClick={resetFilters}
             className="font-display text-2xl font-extrabold tracking-[0.16em] text-black whitespace-nowrap shrink-0 sm:text-[26px]"
           >
-            REYNA G
+            {storeSettings.storeName}
           </button>
 
           {/* Centered Large Search Bar (Desktop) */}
@@ -527,24 +318,29 @@ export default function App() {
                 onClick={() => {
                   document.getElementById('catalogo')?.scrollIntoView({ behavior: 'smooth' });
                 }}
-                className="h-10 bg-black px-5 text-xs font-bold tracking-wider text-white hover:bg-zinc-800 whitespace-nowrap"
+                className="h-10 px-5 text-xs font-bold tracking-wider text-white whitespace-nowrap"
+                style={{ backgroundColor: storeSettings.primaryColor }}
               >
                 Buscar
               </button>
             </div>
           </div>
 
-          {/* Right Action Controls (Public Storefront Only) */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          {/* Right Action: Shopping Bag Only */}
+          <div className="flex items-center shrink-0">
             <button
               type="button"
               onClick={() => setIsCartOpen(true)}
               aria-label="Abrir bolsa de compras"
-              className="relative flex h-10 items-center gap-2 bg-black px-3.5 text-xs font-bold text-white hover:bg-zinc-800 whitespace-nowrap"
+              className="relative flex h-10 items-center gap-2 px-4 text-xs font-bold text-white whitespace-nowrap"
+              style={{ backgroundColor: storeSettings.primaryColor }}
             >
               <ShoppingBag className="h-4 w-4" />
-              <span className="hidden sm:inline">Bolsa</span>
-              <span className="bg-[#E60023] px-1.5 py-0.5 text-[11px] font-bold text-white tabular-nums">
+              <span>Bolsa</span>
+              <span
+                className="px-1.5 py-0.5 text-[11px] font-bold text-white tabular-nums"
+                style={{ backgroundColor: storeSettings.accentColor }}
+              >
                 {totalCartItems}
               </span>
             </button>
@@ -575,10 +371,7 @@ export default function App() {
         </div>
 
         {/* Category Navigation Strip */}
-        <nav
-          aria-label="Categorías REYNA G"
-          className="border-t border-zinc-100 bg-white"
-        >
+        <nav aria-label={`Categorías ${storeSettings.storeName}`} className="border-t border-zinc-100 bg-white">
           <div className="scrollbar-none mx-auto flex max-w-7xl items-center gap-6 overflow-x-auto px-4 py-2.5 sm:px-6">
             {CATEGORIES.map((cat) => (
               <button
@@ -603,28 +396,31 @@ export default function App() {
 
       {/* Main Storefront */}
       <main className="mx-auto max-w-7xl px-4 pb-16 pt-4 sm:px-6">
-        {/* Hero & Promo Banners Grid */}
         {!hasActiveFilters && (
           <section aria-label="Promociones principales" className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            {/* Main Campaign Banner: OFERTA -50% */}
+            {/* Main Campaign Banner */}
             <div className="relative overflow-hidden bg-zinc-900 lg:col-span-8">
               <div className="aspect-[16/9] w-full">
                 <img
-                  src={HERO_BANNER_IMAGE}
-                  alt="Nueva Colección REYNA G Oferta -50%"
+                  src={storeSettings.bannerImage}
+                  alt={storeSettings.bannerTitle}
+                  referrerPolicy="no-referrer"
                   className="h-full w-full object-cover object-center"
                 />
               </div>
               <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/40 to-transparent" />
               <div className="absolute inset-0 flex flex-col justify-center p-6 sm:p-10">
-                <span className="w-fit bg-[#E60023] px-3 py-1 text-xs font-extrabold tracking-widest text-white">
-                  OFERTA -50%
+                <span
+                  className="w-fit px-3 py-1 text-xs font-extrabold tracking-widest text-white"
+                  style={{ backgroundColor: storeSettings.accentColor }}
+                >
+                  {storeSettings.bannerBadge}
                 </span>
                 <h1 className="mt-3 max-w-md font-display text-3xl font-extrabold leading-tight text-white text-balance sm:text-5xl">
-                  Colección Oficial REYNA G
+                  {storeSettings.bannerTitle}
                 </h1>
                 <p className="mt-2 max-w-sm text-xs text-zinc-200 sm:text-sm">
-                  Vestidos satinados, conjuntos sastre y calzado de temporada diseñados para destacar todos los días.
+                  {storeSettings.bannerSubtitle}
                 </p>
                 <div className="mt-5 flex flex-wrap gap-3">
                   <button
@@ -635,7 +431,7 @@ export default function App() {
                     }}
                     className="inline-flex items-center gap-1.5 bg-white px-5 py-3 text-xs font-extrabold tracking-wider text-black hover:bg-zinc-200"
                   >
-                    VER OFERTAS -50%
+                    VER OFERTAS
                     <ChevronRight className="h-4 w-4" />
                   </button>
                 </div>
@@ -643,9 +439,12 @@ export default function App() {
             </div>
 
             {/* Side Banner: ENVÍO GRATIS */}
-            <div className="flex flex-col justify-between bg-black p-6 text-white lg:col-span-4 sm:p-8">
+            <div
+              className="flex flex-col justify-between p-6 text-white lg:col-span-4 sm:p-8"
+              style={{ backgroundColor: storeSettings.primaryColor }}
+            >
               <div>
-                <div className="inline-flex items-center gap-2 text-xs font-bold tracking-widest text-red-400">
+                <div className="inline-flex items-center gap-2 text-xs font-bold tracking-widest text-red-300">
                   <Truck className="h-4 w-4" />
                   BENEFICIO EXCLUSIVO
                 </div>
@@ -654,22 +453,26 @@ export default function App() {
                 </h2>
                 <p className="mt-3 text-sm leading-relaxed text-zinc-300">
                   En todos tus pedidos mayores a{' '}
-                  <strong className="text-white">$1,500 MXN</strong>. Entrega rápida en todo México.
+                  <strong className="text-white">
+                    ${storeSettings.freeShippingThreshold.toLocaleString('es-MX')} MXN
+                  </strong>
+                  . Entrega rápida en todo México.
                 </p>
               </div>
 
-              <div className="mt-6 border-t border-zinc-800 pt-5">
-                <p className="text-xs text-zinc-400">Cupón activo de bienvenida:</p>
-                <div className="mt-2 flex items-center justify-between border border-dashed border-zinc-600 px-3.5 py-2.5">
+              <div className="mt-6 border-t border-white/15 pt-5">
+                <p className="text-xs text-zinc-300">Cupón activo de bienvenida:</p>
+                <div className="mt-2 flex items-center justify-between border border-dashed border-white/35 px-3.5 py-2.5">
                   <span className="font-mono-nums text-base font-bold tracking-widest text-white">
                     REYNA20
                   </span>
-                  <span className="text-xs font-bold text-red-400">-20% EXTRA</span>
+                  <span className="text-xs font-bold text-red-300">-20% EXTRA</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setIsCartOpen(true)}
-                  className="mt-4 w-full bg-[#E60023] py-3 text-xs font-extrabold tracking-wider text-white hover:bg-red-700"
+                  className="mt-4 w-full py-3 text-xs font-extrabold tracking-wider text-white transition-opacity hover:opacity-90"
+                  style={{ backgroundColor: storeSettings.accentColor }}
                 >
                   IR A MI BOLSA
                 </button>
@@ -678,13 +481,16 @@ export default function App() {
           </section>
         )}
 
-        {/* Ofertas Flash Section with Live Countdown */}
-        {!hasActiveFilters && (
+        {/* Ofertas Flash Section */}
+        {!hasActiveFilters && flashProducts.length > 0 && (
           <section className="mt-10" aria-label="Ofertas Flash">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 pb-3">
               <div className="flex items-center gap-3">
                 <div className="flex items-center gap-1.5">
-                  <Zap className="h-5 w-5 fill-[#E60023] text-[#E60023]" />
+                  <Zap
+                    className="h-5 w-5"
+                    style={{ color: storeSettings.accentColor, fill: storeSettings.accentColor }}
+                  />
                   <h2 className="font-display text-xl font-extrabold tracking-tight sm:text-2xl">
                     Ofertas Flash
                   </h2>
@@ -695,7 +501,12 @@ export default function App() {
                   <span>:</span>
                   <span className="bg-black px-1.5 py-1 text-white">{flashM}</span>
                   <span>:</span>
-                  <span className="bg-[#E60023] px-1.5 py-1 text-white">{flashS}</span>
+                  <span
+                    className="px-1.5 py-1 text-white"
+                    style={{ backgroundColor: storeSettings.accentColor }}
+                  >
+                    {flashS}
+                  </span>
                 </div>
               </div>
 
@@ -716,6 +527,7 @@ export default function App() {
                 <ProductCard
                   key={`flash-${prod.id}`}
                   product={prod}
+                  accentColor={storeSettings.accentColor}
                   onSelect={setSelectedProduct}
                   onQuickAdd={handleQuickAdd}
                 />
@@ -725,7 +537,7 @@ export default function App() {
         )}
 
         {/* Más Vendidos & Novedades Section */}
-        {!hasActiveFilters && (
+        {!hasActiveFilters && showcaseProducts.length > 0 && (
           <section className="mt-12" aria-label="Más Vendidos y Novedades">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-200 pb-3">
               <div className="flex items-center gap-6">
@@ -754,7 +566,7 @@ export default function App() {
               </div>
               <span className="text-xs text-zinc-500">
                 {showcaseTab === 'bestsellers'
-                  ? 'Favoritos verificados por clientas REYNA G'
+                  ? `Favoritos verificados por clientas ${storeSettings.storeName}`
                   : 'Recién llegados de temporada'}
               </span>
             </div>
@@ -764,6 +576,7 @@ export default function App() {
                 <ProductCard
                   key={`show-${showcaseTab}-${prod.id}`}
                   product={prod}
+                  accentColor={storeSettings.accentColor}
                   onSelect={setSelectedProduct}
                   onQuickAdd={handleQuickAdd}
                 />
@@ -777,7 +590,9 @@ export default function App() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 pb-3">
             <div>
               <h2 className="font-display text-xl font-extrabold tracking-tight sm:text-2xl">
-                {activeCategory === 'Todo' ? 'Todo el Catálogo REYNA G' : `Colección ${activeCategory}`}
+                {activeCategory === 'Todo'
+                  ? `Todo el Catálogo ${storeSettings.storeName}`
+                  : `Colección ${activeCategory}`}
               </h2>
               <p className="text-xs text-zinc-500 tabular-nums">
                 {filteredProducts.length} {filteredProducts.length === 1 ? 'producto' : 'productos'} disponibles
@@ -808,14 +623,13 @@ export default function App() {
             </div>
           </div>
 
-          {/* Filter Toolbar (Size, Color, Price, Category) */}
+          {/* Filter Toolbar */}
           <div
             className={`mt-4 border border-zinc-200 bg-zinc-50 p-4 ${
               showFiltersMobile ? 'block' : 'hidden md:block'
             }`}
           >
             <div className="grid grid-cols-1 gap-4 md:grid-cols-12 md:items-center">
-              {/* Size Filter */}
               <div className="md:col-span-4">
                 <span className="block text-[11px] font-bold uppercase tracking-wider text-zinc-500">
                   Talla
@@ -838,7 +652,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Color Filter */}
               <div className="md:col-span-5">
                 <span className="block text-[11px] font-bold uppercase tracking-wider text-zinc-500">
                   Color
@@ -868,7 +681,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Price Range Filter */}
               <div className="md:col-span-3">
                 <span className="block text-[11px] font-bold uppercase tracking-wider text-zinc-500">
                   Precio
@@ -892,7 +704,8 @@ export default function App() {
                 <button
                   type="button"
                   onClick={resetFilters}
-                  className="text-xs font-bold text-[#E60023] hover:underline"
+                  className="text-xs font-bold hover:underline"
+                  style={{ color: storeSettings.accentColor }}
                 >
                   Limpiar todos los filtros
                 </button>
@@ -900,7 +713,6 @@ export default function App() {
             )}
           </div>
 
-          {/* 2-col Mobile / 4-col Desktop Product Grid */}
           {filteredProducts.length === 0 ? (
             <div className="mt-8 border border-dashed border-zinc-300 py-14 text-center">
               <p className="font-display text-lg font-bold text-zinc-900">
@@ -923,6 +735,7 @@ export default function App() {
                 <ProductCard
                   key={product.id}
                   product={product}
+                  accentColor={storeSettings.accentColor}
                   onSelect={setSelectedProduct}
                   onQuickAdd={handleQuickAdd}
                 />
@@ -932,26 +745,40 @@ export default function App() {
         </section>
       </main>
 
-      {/* Clean Minimal Brand Footer */}
+      {/* Clean Minimal Brand Footer — Customer Only */}
       <footer className="border-t border-zinc-200 bg-zinc-50 py-10">
         <div className="mx-auto flex max-w-7xl flex-col justify-between gap-6 px-4 sm:flex-row sm:items-center sm:px-6">
           <div>
             <p className="font-display text-xl font-extrabold tracking-[0.18em] text-black">
-              REYNA G
+              {storeSettings.storeName}
             </p>
             <p className="mt-1 text-xs text-zinc-600">
-              Moda contemporánea de marca propia · Envíos gratis desde $1,500 MXN · Cupones: REYNA20, FLASH10
+              Moda contemporánea de marca propia · Envíos gratis desde $
+              {storeSettings.freeShippingThreshold.toLocaleString('es-MX')} MXN · Cupones: REYNA20, FLASH10
             </p>
           </div>
-          <div className="flex flex-wrap gap-4 text-xs font-semibold text-zinc-700">
+          <div className="flex flex-wrap items-center gap-4 text-xs font-semibold text-zinc-700">
             <button type="button" onClick={() => setIsCartOpen(true)} className="hover:text-black hover:underline">
               Mi Bolsa ({totalCartItems})
             </button>
+            <button type="button" onClick={resetFilters} className="hover:text-black hover:underline">
+              Catálogo Completo
+            </button>
+            {cleanWhatsapp && (
+              <a
+                href={`https://wa.me/${cleanWhatsapp}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 text-emerald-700 hover:underline"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                Atención WhatsApp
+              </a>
+            )}
           </div>
         </div>
       </footer>
 
-      {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 bg-black px-4 py-2.5 text-xs font-semibold text-white shadow-lg">
           <Bell className="h-3.5 w-3.5 text-red-400" />
@@ -959,18 +786,17 @@ export default function App() {
         </div>
       )}
 
-      {/* Product Detail Modal */}
       <ProductDetailModal
         product={selectedProduct}
         onClose={() => setSelectedProduct(null)}
         onAddToCart={addToCart}
       />
 
-      {/* Shopping Cart Drawer */}
       <CartDrawer
         isOpen={isCartOpen}
         onClose={() => setIsCartOpen(false)}
         items={cart}
+        storeSettings={storeSettings}
         onUpdateQty={handleUpdateQty}
         onRemoveItem={handleRemoveCartItem}
         onClearCart={() => setCart([])}

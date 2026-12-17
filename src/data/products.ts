@@ -1,9 +1,28 @@
-import { Product } from '../types/store';
+import heroBannerImg from '../assets/images/hero_reynag_campaign_1797363416139.jpg';
+import vestidoSatinImg from '../assets/images/prod_vestido_satin_1797363416169.jpg';
+import conjuntoMujerImg from '../assets/images/prod_conjunto_mujer_1797363417456.jpg';
+import hombreUrbanoImg from '../assets/images/prod_hombre_urbano_1797363416819.jpg';
+import zapatosTaconesImg from '../assets/images/prod_zapatos_tacones_1797363417160.jpg';
+import ninosConjuntoImg from '../assets/images/prod_ninos_conjunto_1797363419502.jpg';
+import { Product, StoreSettings } from '../types/store';
 
-export const HERO_BANNER_IMAGE = '/src/assets/images/hero_reynag_campaign_1797363416139.jpg';
+export const HERO_BANNER_IMAGE = heroBannerImg;
+
+export const DEFAULT_STORE_SETTINGS: StoreSettings = {
+  storeName: 'REYNA G',
+  promoBarText: 'ENVÍO GRATIS EN PEDIDOS DESDE $1,500 MXN | CUPÓN: REYNA20 (-20%)',
+  bannerBadge: 'OFERTA -50%',
+  bannerTitle: 'Colección Oficial REYNA G',
+  bannerSubtitle:
+    'Vestidos satinados, conjuntos sastre y calzado de temporada diseñados para destacar todos los días.',
+  bannerImage: heroBannerImg,
+  primaryColor: '#111111',
+  accentColor: '#E60023',
+  whatsappNumber: '525512345678',
+  freeShippingThreshold: 1500,
+};
 
 export const INITIAL_PRODUCTS: Product[] = [
-  // 1-5: Anchor photo-backed flagship pieces
   {
     id: 'rg-001',
     sku: 'RG-VES-101',
@@ -16,6 +35,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 649,
     oldPrice: 1299,
     discount: 50,
+    stock: 28,
     rating: 4.9,
     reviewsCount: 418,
     soldLabel: '1.2k+ vendidos',
@@ -28,7 +48,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     inStock: true,
     isFlashSale: true,
     isBestSeller: true,
-    images: ['/src/assets/images/prod_vestido_satin_1797363416169.jpg'],
+    images: [vestidoSatinImg],
     garmentType: 'dress',
   },
   {
@@ -43,6 +63,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 899,
     oldPrice: 1699,
     discount: 47,
+    stock: 19,
     rating: 4.9,
     reviewsCount: 312,
     soldLabel: '850+ vendidos',
@@ -55,7 +76,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     inStock: true,
     isFlashSale: true,
     isBestSeller: true,
-    images: ['/src/assets/images/prod_conjunto_mujer_1797363417456.jpg'],
+    images: [conjuntoMujerImg],
     garmentType: 'blazer-set',
   },
   {
@@ -70,6 +91,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 799,
     oldPrice: 1399,
     discount: 43,
+    stock: 22,
     rating: 4.8,
     reviewsCount: 245,
     soldLabel: '620+ vendidos',
@@ -82,7 +104,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     inStock: true,
     isBestSeller: true,
     isNew: true,
-    images: ['/src/assets/images/prod_hombre_urbano_1797363416819.jpg'],
+    images: [hombreUrbanoImg],
     garmentType: 'shirt',
   },
   {
@@ -97,6 +119,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 549,
     oldPrice: 999,
     discount: 45,
+    stock: 15,
     rating: 4.8,
     reviewsCount: 289,
     soldLabel: '740+ vendidos',
@@ -109,7 +132,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     inStock: true,
     isFlashSale: true,
     isBestSeller: true,
-    images: ['/src/assets/images/prod_zapatos_tacones_1797363417160.jpg'],
+    images: [zapatosTaconesImg],
     garmentType: 'heels',
   },
   {
@@ -124,6 +147,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 429,
     oldPrice: 749,
     discount: 43,
+    stock: 30,
     rating: 4.9,
     reviewsCount: 194,
     soldLabel: '500+ vendidos',
@@ -136,11 +160,9 @@ export const INITIAL_PRODUCTS: Product[] = [
     inStock: true,
     isNew: true,
     isBestSeller: true,
-    images: ['/src/assets/images/prod_ninos_conjunto_1797363419502.jpg'],
+    images: [ninosConjuntoImg],
     garmentType: 'kids-set',
   },
-
-  // 6-24: Remaining 19 REYNA G original collection pieces
   {
     id: 'rg-006',
     sku: 'RG-VES-102',
@@ -153,6 +175,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 599,
     oldPrice: 1199,
     discount: 50,
+    stock: 24,
     rating: 4.9,
     reviewsCount: 367,
     soldLabel: '980+ vendidos',
@@ -165,7 +188,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     inStock: true,
     isFlashSale: true,
     isBestSeller: true,
-    images: ['/src/assets/images/hero_reynag_campaign_1797363416139.jpg'],
+    images: [heroBannerImg],
     garmentType: 'wrap-dress',
   },
   {
@@ -180,6 +203,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 469,
     oldPrice: 799,
     discount: 41,
+    stock: 18,
     rating: 4.7,
     reviewsCount: 215,
     soldLabel: '540+ vendidos',
@@ -206,6 +230,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 529,
     oldPrice: 899,
     discount: 41,
+    stock: 21,
     rating: 4.8,
     reviewsCount: 178,
     soldLabel: '500+ vendidos',
@@ -232,6 +257,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 499,
     oldPrice: 999,
     discount: 50,
+    stock: 16,
     rating: 4.8,
     reviewsCount: 290,
     soldLabel: '760+ vendidos',
@@ -258,6 +284,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 349,
     oldPrice: 649,
     discount: 46,
+    stock: 34,
     rating: 4.9,
     reviewsCount: 410,
     soldLabel: '1.1k+ vendidos',
@@ -285,6 +312,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 389,
     oldPrice: 699,
     discount: 44,
+    stock: 27,
     rating: 4.8,
     reviewsCount: 264,
     soldLabel: '690+ vendidos',
@@ -311,6 +339,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 279,
     oldPrice: 499,
     discount: 44,
+    stock: 40,
     rating: 4.7,
     reviewsCount: 156,
     soldLabel: '510+ vendidos',
@@ -337,6 +366,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 459,
     oldPrice: 799,
     discount: 43,
+    stock: 20,
     rating: 4.8,
     reviewsCount: 142,
     soldLabel: '500+ vendidos',
@@ -363,6 +393,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 549,
     oldPrice: 999,
     discount: 45,
+    stock: 33,
     rating: 4.9,
     reviewsCount: 520,
     soldLabel: '1.5k+ vendidos',
@@ -390,6 +421,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 579,
     oldPrice: 949,
     discount: 39,
+    stock: 25,
     rating: 4.8,
     reviewsCount: 310,
     soldLabel: '820+ vendidos',
@@ -416,6 +448,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 599,
     oldPrice: 999,
     discount: 40,
+    stock: 17,
     rating: 4.7,
     reviewsCount: 198,
     soldLabel: '580+ vendidos',
@@ -442,6 +475,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 499,
     oldPrice: 849,
     discount: 41,
+    stock: 29,
     rating: 4.8,
     reviewsCount: 223,
     soldLabel: '640+ vendidos',
@@ -467,6 +501,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 789,
     oldPrice: 1399,
     discount: 44,
+    stock: 14,
     rating: 4.9,
     reviewsCount: 276,
     soldLabel: '710+ vendidos',
@@ -494,6 +529,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 529,
     oldPrice: 899,
     discount: 41,
+    stock: 36,
     rating: 4.9,
     reviewsCount: 495,
     soldLabel: '1.3k+ vendidos',
@@ -520,6 +556,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 459,
     oldPrice: 779,
     discount: 41,
+    stock: 22,
     rating: 4.8,
     reviewsCount: 162,
     soldLabel: '500+ vendidos',
@@ -545,6 +582,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 629,
     oldPrice: 1099,
     discount: 43,
+    stock: 26,
     rating: 4.9,
     reviewsCount: 384,
     soldLabel: '920+ vendidos',
@@ -572,6 +610,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 749,
     oldPrice: 1399,
     discount: 46,
+    stock: 13,
     rating: 4.8,
     reviewsCount: 211,
     soldLabel: '560+ vendidos',
@@ -597,6 +636,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 499,
     oldPrice: 899,
     discount: 44,
+    stock: 19,
     rating: 4.9,
     reviewsCount: 339,
     soldLabel: '890+ vendidos',
@@ -608,7 +648,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     ],
     inStock: true,
     isBestSeller: true,
-    images: ['/src/assets/images/prod_zapatos_tacones_1797363417160.jpg'],
+    images: [zapatosTaconesImg],
     garmentType: 'bag',
   },
   {
@@ -623,6 +663,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     price: 229,
     oldPrice: 449,
     discount: 49,
+    stock: 45,
     rating: 4.9,
     reviewsCount: 412,
     soldLabel: '1.1k+ vendidos',

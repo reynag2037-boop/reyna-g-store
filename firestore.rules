@@ -1,0 +1,110 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Regla base de bloqueo total por defecto
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Solo el administrador autorizado puede modificar catálogo, configuración y ver pedidos.
+    // Reemplaza el correo abajo por el tuyo exacto de Firebase Authentication.
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'reynag2037@gmail.com'
+      );
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['id', 'name', 'category', 'price', 'stock', 'inStock']) &&
+        data.keys().hasOnly([
+          'id', 'sku', 'name', 'brand', 'category', 'subcategory',
+          'description', 'price', 'oldPrice', 'discount', 'stock',
+          'inStock', 'rating', 'reviewsCount', 'soldLabel', 'sizes',
+          'colors', 'images', 'garmentType', 'isFlashSale', 'isBestSeller',
+          'isNew', 'updatedAt'
+        ]) &&
+        data.id is string && data.id.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.category in ['Mujer', 'Hombre', 'Niños', 'Zapatos', 'Accesorios'] &&
+        data.price is number && data.price >= 0 && data.price <= 500000 &&
+        data.stock is number && data.stock >= 0 && data.stock <= 100000 &&
+        data.inStock is bool &&
+        (!('sizes' in data) || (data.sizes is list && data.sizes.size() <= 12)) &&
+        (!('colors' in data) || (data.colors is list && data.colors.size() <= 12)) &&
+        (!('images' in data) || (data.images is list && data.images.size() <= 10));
+    }
+
+    function isValidStoreConfig(data) {
+      return data.keys().hasAll(['storeName', 'primaryColor', 'accentColor', 'freeShippingThreshold']) &&
+        data.keys().hasOnly([
+          'storeName', 'promoBarText', 'bannerBadge', 'bannerTitle',
+          'bannerSubtitle', 'bannerImage', 'primaryColor', 'accentColor',
+          'whatsappNumber', 'freeShippingThreshold', 'updatedAt'
+        ]) &&
+        data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 60 &&
+        data.primaryColor is string && data.primaryColor.matches('^#[0-9a-fA-F]{6}$') &&
+        data.accentColor is string && data.accentColor.matches('^#[0-9a-fA-F]{6}$') &&
+        data.freeShippingThreshold is number && data.freeShippingThreshold >= 0;
+    }
+
+    function isValidOrderCreate(data) {
+      return data.keys().hasAll([
+          'orderNumber', 'customerName', 'customerPhone',
+          'customerAddress', 'items', 'total', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderNumber', 'customerName', 'customerPhone', 'customerAddress',
+          'customerZip', 'items', 'subtotal', 'discountAmount', 'couponCode',
+          'shippingCost', 'total', 'status', 'createdAt'
+        ]) &&
+        data.orderNumber is string && data.orderNumber.size() <= 40 &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 120 &&
+        data.customerPhone is string && data.customerPhone.size() >= 5 && data.customerPhone.size() <= 30 &&
+        data.customerAddress is string && data.customerAddress.size() >= 4 && data.customerAddress.size() <= 300 &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 50 &&
+        data.total is number && data.total >= 0 && data.total <= 1000000 &&
+        data.status == 'Pendiente';
+    }
+
+    // Colección de productos: lectura pública para clientes, escritura exclusiva de Admin
+    match /products/{productId} {
+      allow list: if true;
+      allow get: if isValidId(productId);
+      allow create, update: if isValidId(productId) && isAdmin() && isValidProduct(request.resource.data);
+      allow delete: if isValidId(productId) && isAdmin();
+    }
+
+    // Configuración de la tienda: lectura pública para sincronizar en tiempo real, escritura exclusiva de Admin
+    match /config/{configId} {
+      allow get: if configId == 'store';
+      allow create, update: if configId == 'store' && isAdmin() && isValidStoreConfig(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Pedidos: clientes pueden crear nuevos pedidos con estado 'Pendiente', solo Admin lee o actualiza
+    match /orders/{orderId} {
+      allow create: if isValidId(orderId) && isValidOrderCreate(request.resource.data);
+      allow list: if isAdmin();
+      allow get: if isValidId(orderId) && isAdmin();
+      allow update: if isValidId(orderId) && isAdmin() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) &&
+        request.resource.data.status in ['Pendiente', 'Pagado', 'Enviado', 'Entregado', 'Cancelado'];
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // Documentos de verificación de administrador
+    match /admins/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+  }
+}

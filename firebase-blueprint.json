@@ -1,0 +1,89 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Producto del catálogo de la tienda REYNA G",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "sku": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 160 },
+        "brand": { "type": "string", "maxLength": 60 },
+        "category": { "type": "string", "enum": ["Mujer", "Hombre", "Niños", "Zapatos", "Accesorios"] },
+        "subcategory": { "type": "string", "enum": ["Vestidos", "Blusas", "Pantalones", "Conjuntos", "Zapatos", "Accesorios"] },
+        "description": { "type": "string", "maxLength": 1200 },
+        "price": { "type": "number" },
+        "oldPrice": { "type": "number" },
+        "discount": { "type": "number" },
+        "stock": { "type": "number" },
+        "inStock": { "type": "boolean" },
+        "rating": { "type": "number" },
+        "reviewsCount": { "type": "number" },
+        "soldLabel": { "type": "string", "maxLength": 40 },
+        "sizes": { "type": "array" },
+        "colors": { "type": "array" },
+        "images": { "type": "array" },
+        "garmentType": { "type": "string", "maxLength": 32 },
+        "isFlashSale": { "type": "boolean" },
+        "isBestSeller": { "type": "boolean" },
+        "isNew": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "category", "price", "stock", "inStock"]
+    },
+    "StoreConfig": {
+      "title": "StoreConfig",
+      "description": "Configuración general de marca, banner, colores y WhatsApp",
+      "type": "object",
+      "properties": {
+        "storeName": { "type": "string", "maxLength": 60 },
+        "promoBarText": { "type": "string", "maxLength": 180 },
+        "bannerBadge": { "type": "string", "maxLength": 40 },
+        "bannerTitle": { "type": "string", "maxLength": 120 },
+        "bannerSubtitle": { "type": "string", "maxLength": 240 },
+        "bannerImage": { "type": "string", "maxLength": 500 },
+        "primaryColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "accentColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "whatsappNumber": { "type": "string", "maxLength": 30 },
+        "freeShippingThreshold": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["storeName", "primaryColor", "accentColor", "freeShippingThreshold"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Pedido realizado por un cliente en la tienda",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 30 },
+        "customerAddress": { "type": "string", "maxLength": 300 },
+        "customerZip": { "type": "string", "maxLength": 20 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "couponCode": { "type": "string", "maxLength": 30 },
+        "shippingCost": { "type": "number" },
+        "total": { "type": "number" },
+        "status": { "type": "string", "enum": ["Pendiente", "Pagado", "Enviado", "Entregado", "Cancelado"] },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["orderNumber", "customerName", "customerPhone", "customerAddress", "items", "total", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Catálogo de productos públicos de la tienda"
+    },
+    "/config/{configId}": {
+      "schema": { "$ref": "#/entities/StoreConfig" },
+      "description": "Configuración pública de apariencia, banners y WhatsApp"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Pedidos de clientes (solo lectura/edición para el administrador)"
+    }
+  }
+}

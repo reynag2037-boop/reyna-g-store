@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Redirigiendo...</title>
+    <script>
+      // GitHub Pages SPA redirect: preserves /admin or subpaths like /mi-tienda/admin
+      (function () {
+        var l = window.location;
+        var pathSegments = l.pathname.split('/').filter(Boolean);
+        var lastSeg = (pathSegments[pathSegments.length - 1] || '').toLowerCase();
+        var repoBase = pathSegments.length > 1 && lastSeg === 'admin'
+          ? '/' + pathSegments.slice(0, -1).join('/') + '/'
+          : '/';
+        var target = l.pathname + l.search + l.hash;
+        l.replace(l.protocol + '//' + l.host + repoBase + '?p=' + encodeURIComponent(target));
+      })();
+    </script>
+  </head>
+  <body></body>
+</html>
