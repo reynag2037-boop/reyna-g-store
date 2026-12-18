@@ -10,14 +10,13 @@ import {
   Save,
 } from 'lucide-react';
 import { CurrencyCode, GarmentType, Product } from '../../types/store';
-import { CategoryRecord, SupplierRecord } from '../../types/admin';
+import { CategoryRecord } from '../../types/admin';
 import { formatCurrency, generateSku, isSafeHttpUrl } from '../../utils/adminFormat';
 
 interface ProductFormModalProps {
   open: boolean;
   editingProduct: Product | null;
   categories: CategoryRecord[];
-  suppliers: SupplierRecord[];
   currency: CurrencyCode;
   lowStockThreshold: number;
   storeName: string;
@@ -25,17 +24,14 @@ interface ProductFormModalProps {
   onSaveProduct: (product: Product) => Promise<void>;
   onCreateCategory: (name: string) => Promise<CategoryRecord>;
   onCreateSubcategory: (categoryId: string, subName: string) => Promise<void>;
-  onCreateSupplier: (supplier: SupplierRecord) => Promise<SupplierRecord>;
 }
 
 const TAG_SWATCHES = ['#111318', '#B91C1C', '#1D4ED8', '#0F7A4A', '#92400E', '#6B21A8', '#BE185D', '#475569'];
-const ALL_SIZES = ['XS', 'S', 'M', 'L', 'XL'];
 
 export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   open,
   editingProduct,
   categories,
-  suppliers,
   currency,
   lowStockThreshold,
   storeName,
@@ -43,38 +39,39 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   onSaveProduct,
   onCreateCategory,
   onCreateSubcategory,
-  onCreateSupplier,
 }) => {
+  // 1. Información básica
   const [name, setName] = useState('');
   const [sku, setSku] = useState('');
   const [description, setDescription] = useState('');
+
+  // 2. Categoría y subcategoría
   const [category, setCategory] = useState('');
   const [subcategory, setSubcategory] = useState('');
-  const [supplierId, setSupplierId] = useState('');
-  const [supplierUrl, setSupplierUrl] = useState('');
+
+  // 3. Precios (MXN)
   const [costPrice, setCostPrice] = useState<number>(0);
   const [price, setPrice] = useState<number>(0);
   const [oldPrice, setOldPrice] = useState<number>(0);
+
+  // 4. Inventario e imagen
   const [stock, setStock] = useState<number>(10);
   const [minStock, setMinStock] = useState<number>(lowStockThreshold);
   const [imageUrl, setImageUrl] = useState('');
   const [tagColor, setTagColor] = useState('#111318');
-  const [sizes, setSizes] = useState<string[]>(['XS', 'S', 'M', 'L', 'XL']);
-  const [isFlashSale, setIsFlashSale] = useState(false);
-  const [isBestSeller, setIsBestSeller] = useState(false);
-  const [isNew, setIsNew] = useState(true);
   const [garmentType, setGarmentType] = useState<GarmentType>('dress');
 
-  // Inline quick creation mini-forms
+  // 5. Proveedor (simple, sin módulo aparte)
+  const [supplierName, setSupplierName] = useState('');
+  const [supplierUrl, setSupplierUrl] = useState('');
+  const [supplierPhone, setSupplierPhone] = useState('');
+
+  // Inline quick creation mini-forms for Category / Subcategory
   const [showNewCat, setShowNewCat] = useState(false);
   const [newCatName, setNewCatName] = useState('');
   const [showNewSub, setShowNewSub] = useState(false);
   const [newSubName, setNewSubName] = useState('');
-  const [showNewSup, setShowNewSup] = useState(false);
-  const [newSupName, setNewSupName] = useState('');
-  const [newSupUrl, setNewSupUrl] = useState('');
-  const [newSupPhone, setNewSupPhone] = useState('');
-  const [newSupCity, setNewSupCity] = useState('');
+
   const [saving, setSaving] = useState(false);
   const [inlineBusy, setInlineBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -84,7 +81,6 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     setErrorMsg(null);
     setShowNewCat(false);
     setShowNewSub(false);
-    setShowNewSup(false);
 
     if (editingProduct) {
       setName(editingProduct.name || '');
@@ -92,8 +88,6 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setDescription(editingProduct.description || '');
       setCategory(editingProduct.category || categories[0]?.name || 'Mujer');
       setSubcategory(editingProduct.subcategory || '');
-      setSupplierId(editingProduct.supplierId || '');
-      setSupplierUrl(editingProduct.supplierUrl || '');
       setCostPrice(
         typeof editingProduct.costPrice === 'number'
           ? editingProduct.costPrice
@@ -105,11 +99,10 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setMinStock(editingProduct.minStock ?? lowStockThreshold);
       setImageUrl((editingProduct.images || []).join('\n'));
       setTagColor(editingProduct.tagColor || editingProduct.colors?.[0]?.hex || '#111318');
-      setSizes(editingProduct.sizes?.length ? editingProduct.sizes : ['XS', 'S', 'M', 'L', 'XL']);
-      setIsFlashSale(Boolean(editingProduct.isFlashSale));
-      setIsBestSeller(Boolean(editingProduct.isBestSeller));
-      setIsNew(Boolean(editingProduct.isNew));
       setGarmentType(editingProduct.garmentType || 'dress');
+      setSupplierName(editingProduct.supplierName || '');
+      setSupplierUrl(editingProduct.supplierUrl || '');
+      setSupplierPhone(editingProduct.supplierPhone || '');
     } else {
       const defCat = categories[0]?.name || 'Mujer';
       setName('');
@@ -117,20 +110,17 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setDescription('');
       setCategory(defCat);
       setSubcategory(categories[0]?.subcategories?.[0] || '');
-      setSupplierId('');
-      setSupplierUrl('');
-      setCostPrice(250);
-      setPrice(549);
-      setOldPrice(899);
-      setStock(25);
+      setCostPrice(0);
+      setPrice(0);
+      setOldPrice(0);
+      setStock(10);
       setMinStock(lowStockThreshold);
       setImageUrl('');
       setTagColor('#111318');
-      setSizes(['XS', 'S', 'M', 'L', 'XL']);
-      setIsFlashSale(false);
-      setIsBestSeller(false);
-      setIsNew(true);
       setGarmentType('dress');
+      setSupplierName('');
+      setSupplierUrl('');
+      setSupplierPhone('');
     }
   }, [open, editingProduct, categories, lowStockThreshold]);
 
@@ -190,39 +180,6 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     }
   };
 
-  const handleAddSupplier = async () => {
-    const trimmed = newSupName.trim();
-    if (!trimmed) return;
-    setInlineBusy(true);
-    try {
-      const newSup: SupplierRecord = {
-        id: `sup-${Date.now()}`,
-        name: trimmed,
-        contactName: trimmed,
-        phone: newSupPhone.trim(),
-        email: '',
-        city: newSupCity.trim(),
-        catalogUrl: isSafeHttpUrl(newSupUrl) ? newSupUrl.trim() : '',
-        notes: '',
-        createdAt: new Date().toISOString(),
-      };
-      const saved = await onCreateSupplier(newSup);
-      setSupplierId(saved.id);
-      if (saved.catalogUrl && !supplierUrl) {
-        setSupplierUrl(saved.catalogUrl);
-      }
-      setNewSupName('');
-      setNewSupUrl('');
-      setNewSupPhone('');
-      setNewSupCity('');
-      setShowNewSup(false);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'No se pudo guardar el proveedor.');
-    } finally {
-      setInlineBusy(false);
-    }
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
@@ -243,7 +200,6 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         .split('\n')
         .map((s) => s.trim())
         .filter((s) => isSafeHttpUrl(s) || (s.startsWith('/') && !s.startsWith('//')));
-      const chosenSupplier = suppliers.find((s) => s.id === supplierId);
 
       const payload: Product = {
         id: editingProduct?.id || `rg-${Date.now()}`,
@@ -260,23 +216,24 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         stock: safeStock,
         minStock: safeMinStock,
         inStock: safeStock > 0,
-        supplierId: chosenSupplier?.id || '',
-        supplierName: chosenSupplier?.name || '',
+        supplierId: '',
+        supplierName: supplierName.trim(),
         supplierUrl: isSafeHttpUrl(supplierUrl) ? supplierUrl.trim() : '',
+        supplierPhone: supplierPhone.trim(),
         tagColor,
         soldCount: editingProduct?.soldCount,
         rating: editingProduct?.rating ?? 4.9,
         reviewsCount: editingProduct?.reviewsCount ?? 0,
         soldLabel: editingProduct?.soldLabel ?? 'Nuevo ingreso',
-        sizes: sizes.length ? sizes : ['XS', 'S', 'M', 'L', 'XL'],
+        sizes: editingProduct?.sizes?.length ? editingProduct.sizes : ['XS', 'S', 'M', 'L', 'XL'],
         colors: editingProduct?.colors?.length
           ? editingProduct.colors
           : [{ name: 'Principal', hex: tagColor }],
         images,
         garmentType,
-        isFlashSale,
-        isBestSeller,
-        isNew,
+        isFlashSale: editingProduct?.isFlashSale ?? false,
+        isBestSeller: editingProduct?.isBestSeller ?? false,
+        isNew: editingProduct?.isNew ?? true,
         createdAt: editingProduct?.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -303,10 +260,10 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         <div className="flex items-center justify-between border-b border-[#E5E7EB] px-6 py-4">
           <div>
             <h2 className="font-display text-lg font-bold text-[#111318]">
-              {editingProduct ? 'Editar producto' : 'Agregar nuevo producto'}
+              {editingProduct ? 'Editar producto' : 'Agregar producto'}
             </h2>
             <p className="text-xs text-[#6B7280]">
-              Los cambios se sincronizan al instante con Firebase Firestore
+              Guardado directo en Firebase Firestore
             </p>
           </div>
           <button
@@ -326,35 +283,31 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
             </div>
           )}
 
-          {/* Section 1: Información básica */}
+          {/* 1. Información básica */}
           <section className="space-y-4">
             <h3 className="border-b border-[#F3F4F6] pb-2 font-display text-sm font-bold text-[#111318]">
               1. Información básica
             </h3>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
               <div className="sm:col-span-8">
-                <label className="block text-xs font-semibold text-[#374151]">
-                  Nombre del producto *
-                </label>
+                <label className="block text-xs font-semibold text-[#374151]">Nombre *</label>
                 <input
                   required
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Ej. Vestido Midi Satín Drapeado Nocturno"
+                  placeholder="Ej. Vestido Midi Satín Drapeado"
                   className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 text-sm text-[#111318] focus:border-[#111318] focus:outline-none"
                 />
               </div>
               <div className="sm:col-span-4">
-                <label className="block text-xs font-semibold text-[#374151]">
-                  SKU / Código
-                </label>
+                <label className="block text-xs font-semibold text-[#374151]">SKU</label>
                 <div className="mt-1.5 flex gap-1.5">
                   <input
                     type="text"
                     value={sku}
                     onChange={(e) => setSku(e.target.value)}
-                    placeholder="RG-VES-101"
+                    placeholder="RG-MUJ-101"
                     className="h-10 min-w-0 flex-1 rounded-xl border border-[#E5E7EB] px-3 font-mono-nums text-xs text-[#111318] focus:border-[#111318] focus:outline-none"
                   />
                   <button
@@ -368,31 +321,27 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 </div>
               </div>
               <div className="sm:col-span-12">
-                <label className="block text-xs font-semibold text-[#374151]">
-                  Descripción / Notas
-                </label>
+                <label className="block text-xs font-semibold text-[#374151]">Descripción</label>
                 <textarea
                   rows={2}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Detalles de tela, corte, medidas o notas internas..."
+                  placeholder="Detalles del producto, tela, corte o medidas..."
                   className="mt-1.5 w-full rounded-xl border border-[#E5E7EB] p-3 text-xs text-[#111318] focus:border-[#111318] focus:outline-none"
                 />
               </div>
             </div>
           </section>
 
-          {/* Section 2: Categoría y Subcategoría */}
+          {/* 2. Categoría */}
           <section className="space-y-4">
             <h3 className="border-b border-[#F3F4F6] pb-2 font-display text-sm font-bold text-[#111318]">
-              2. Categoría y subcategoría
+              2. Categoría
             </h3>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-[#374151]">
-                    Categoría principal
-                  </label>
+                  <label className="text-xs font-semibold text-[#374151]">Categoría</label>
                   <button
                     type="button"
                     onClick={() => setShowNewCat((v) => !v)}
@@ -494,127 +443,11 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
             </div>
           </section>
 
-          {/* Section 3: Proveedor y Precios */}
+          {/* 3. Precios (MXN) */}
           <section className="space-y-4">
             <h3 className="border-b border-[#F3F4F6] pb-2 font-display text-sm font-bold text-[#111318]">
-              3. Proveedor y precios ({currency})
+              3. Precios ({currency})
             </h3>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-[#374151]">
-                    Proveedor (¿Quién te lo vende?)
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setShowNewSup((v) => !v)}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1D4ED8] hover:underline"
-                  >
-                    <Plus className="h-3 w-3" />
-                    Agregar proveedor
-                  </button>
-                </div>
-                <select
-                  value={supplierId}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    setSupplierId(id);
-                    const found = suppliers.find((s) => s.id === id);
-                    if (found?.catalogUrl && !supplierUrl) {
-                      setSupplierUrl(found.catalogUrl);
-                    }
-                  }}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] bg-white px-3 text-xs font-medium text-[#111318] focus:border-[#111318] focus:outline-none"
-                >
-                  <option value="">Sin proveedor asignado</option>
-                  {suppliers.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#374151]">
-                  Link del proveedor / producto (opcional)
-                </label>
-                <div className="mt-1.5 flex gap-1.5">
-                  <input
-                    type="url"
-                    value={supplierUrl}
-                    onChange={(e) => setSupplierUrl(e.target.value)}
-                    placeholder="https://proveedor.com/producto"
-                    className="h-10 min-w-0 flex-1 rounded-xl border border-[#E5E7EB] px-3 font-mono-nums text-xs focus:border-[#111318] focus:outline-none"
-                  />
-                  {hasValidSupplierUrl && (
-                    <a
-                      href={supplierUrl.trim()}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3 text-[11px] font-semibold text-[#111318] hover:bg-[#F3F4F6] whitespace-nowrap"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      Abrir enlace
-                    </a>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {showNewSup && (
-              <div className="space-y-3 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4">
-                <p className="text-xs font-bold text-[#111318]">Registrar nuevo proveedor rápido</p>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <input
-                    type="text"
-                    value={newSupName}
-                    onChange={(e) => setNewSupName(e.target.value)}
-                    placeholder="Nombre o empresa *"
-                    className="h-9 rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs focus:outline-none"
-                  />
-                  <input
-                    type="url"
-                    value={newSupUrl}
-                    onChange={(e) => setNewSupUrl(e.target.value)}
-                    placeholder="Link / URL catálogo (opcional)"
-                    className="h-9 rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={newSupPhone}
-                    onChange={(e) => setNewSupPhone(e.target.value)}
-                    placeholder="WhatsApp / Teléfono"
-                    className="h-9 rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={newSupCity}
-                    onChange={(e) => setNewSupCity(e.target.value)}
-                    placeholder="Ciudad / Notas"
-                    className="h-9 rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs focus:outline-none"
-                  />
-                </div>
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowNewSup(false)}
-                    className="rounded-lg border border-[#E5E7EB] bg-white px-3 py-1.5 text-xs font-medium text-[#374151]"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="button"
-                    disabled={inlineBusy || !newSupName.trim()}
-                    onClick={handleAddSupplier}
-                    className="rounded-lg bg-[#111318] px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-                  >
-                    Guardar y seleccionar
-                  </button>
-                </div>
-              </div>
-            )}
-
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
                 <label className="block text-xs font-semibold text-[#374151]">
@@ -645,7 +478,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[#374151]">
-                  Precio anterior (opcional)
+                  Precio anterior ({currency})
                 </label>
                 <input
                   type="number"
@@ -672,12 +505,12 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 ) : (
                   <TrendingDown className="h-4 w-4" />
                 )}
-                <span>Cálculo en vivo de ganancia por pieza</span>
+                <span>Ganancia por pieza (en vivo)</span>
               </div>
               <div className="flex items-center gap-4 text-sm font-bold tabular-nums">
                 <span>
                   {isProfitable ? '+' : ''}
-                  {formatCurrency(netProfit, currency)} neto
+                  {formatCurrency(netProfit, currency)}
                 </span>
                 <span className="rounded-full bg-white/75 px-2.5 py-0.5 text-xs">
                   {marginPct.toFixed(1)}% margen
@@ -686,16 +519,14 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
             </div>
           </section>
 
-          {/* Section 4: Inventario e Imagen */}
+          {/* 4. Inventario e Imagen */}
           <section className="space-y-4">
             <h3 className="border-b border-[#F3F4F6] pb-2 font-display text-sm font-bold text-[#111318]">
               4. Inventario e imagen
             </h3>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="block text-xs font-semibold text-[#374151]">
-                  Stock actual (piezas)
-                </label>
+                <label className="block text-xs font-semibold text-[#374151]">Stock actual</label>
                 <input
                   type="number"
                   min={0}
@@ -705,9 +536,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#374151]">
-                  Stock mínimo (alerta stock bajo)
-                </label>
+                <label className="block text-xs font-semibold text-[#374151]">Stock mínimo</label>
                 <input
                   type="number"
                   min={0}
@@ -718,7 +547,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-[#374151]">
-                  URL de imagen (una por línea, opcional)
+                  URL de imagen (opcional, una por línea)
                 </label>
                 <textarea
                   rows={2}
@@ -728,7 +557,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                   className="mt-1.5 w-full rounded-xl border border-[#E5E7EB] p-3 font-mono-nums text-xs focus:border-[#111318] focus:outline-none"
                 />
               </div>
-              <div>
+              <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-[#374151]">
                   Color de etiqueta (si no hay foto)
                 </label>
@@ -740,66 +569,73 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                       onClick={() => setTagColor(hex)}
                       aria-label={`Color ${hex}`}
                       className={`h-7 w-7 rounded-full border-2 transition-transform ${
-                        tagColor === hex ? 'scale-110 border-[#111318] ring-2 ring-[#E5E7EB]' : 'border-white'
+                        tagColor === hex
+                          ? 'scale-110 border-[#111318] ring-2 ring-[#E5E7EB]'
+                          : 'border-white'
                       }`}
                       style={{ backgroundColor: hex }}
                     />
                   ))}
                 </div>
               </div>
+            </div>
+          </section>
+
+          {/* 5. Proveedor (simple, sin módulo aparte) */}
+          <section className="space-y-4">
+            <h3 className="border-b border-[#F3F4F6] pb-2 font-display text-sm font-bold text-[#111318]">
+              5. Proveedor (opcional)
+            </h3>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="block text-xs font-semibold text-[#374151]">Tallas</label>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {ALL_SIZES.map((sz) => {
-                    const active = sizes.includes(sz);
-                    return (
-                      <button
-                        key={sz}
-                        type="button"
-                        onClick={() =>
-                          setSizes((prev) =>
-                            active ? prev.filter((s) => s !== sz) : [...prev, sz]
-                          )
-                        }
-                        className={`h-8 rounded-lg border px-2.5 text-xs font-semibold ${
-                          active
-                            ? 'border-[#111318] bg-[#111318] text-white'
-                            : 'border-[#E5E7EB] bg-white text-[#4B5563]'
-                        }`}
-                      >
-                        {sz}
-                      </button>
-                    );
-                  })}
+                <label className="block text-xs font-semibold text-[#374151]">
+                  Nombre del proveedor
+                </label>
+                <input
+                  type="text"
+                  value={supplierName}
+                  onChange={(e) => setSupplierName(e.target.value)}
+                  placeholder="Ej. Distribuidora Centro"
+                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 text-xs text-[#111318] focus:border-[#111318] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#374151]">
+                  WhatsApp / Teléfono (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={supplierPhone}
+                  onChange={(e) => setSupplierPhone(e.target.value)}
+                  placeholder="+52 55 1234 5678"
+                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 font-mono-nums text-xs text-[#111318] focus:border-[#111318] focus:outline-none"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-[#374151]">
+                  Link del catálogo (opcional)
+                </label>
+                <div className="mt-1.5 flex gap-2">
+                  <input
+                    type="url"
+                    value={supplierUrl}
+                    onChange={(e) => setSupplierUrl(e.target.value)}
+                    placeholder="https://proveedor.com/catalogo"
+                    className="h-10 min-w-0 flex-1 rounded-xl border border-[#E5E7EB] px-3 font-mono-nums text-xs focus:border-[#111318] focus:outline-none"
+                  />
+                  {hasValidSupplierUrl && (
+                    <a
+                      href={supplierUrl.trim()}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3.5 text-xs font-semibold text-[#111318] hover:bg-[#F3F4F6] whitespace-nowrap"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Abrir enlace
+                    </a>
+                  )}
                 </div>
               </div>
-            </div>
-
-            <div className="flex flex-wrap gap-4 pt-1 text-xs">
-              <label className="inline-flex items-center gap-2 font-medium text-[#374151]">
-                <input
-                  type="checkbox"
-                  checked={isFlashSale}
-                  onChange={(e) => setIsFlashSale(e.target.checked)}
-                />
-                Oferta Flash
-              </label>
-              <label className="inline-flex items-center gap-2 font-medium text-[#374151]">
-                <input
-                  type="checkbox"
-                  checked={isBestSeller}
-                  onChange={(e) => setIsBestSeller(e.target.checked)}
-                />
-                Más vendido
-              </label>
-              <label className="inline-flex items-center gap-2 font-medium text-[#374151]">
-                <input
-                  type="checkbox"
-                  checked={isNew}
-                  onChange={(e) => setIsNew(e.target.checked)}
-                />
-                Novedad
-              </label>
             </div>
           </section>
 

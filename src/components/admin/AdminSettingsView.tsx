@@ -1,36 +1,34 @@
 import React, { useEffect, useState } from 'react';
-import { Save, Database, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Save, CheckCircle2, AlertCircle } from 'lucide-react';
 import { CurrencyCode, StoreSettings } from '../../types/store';
+import { getInitials, isSafeImageSrc } from '../../utils/adminFormat';
 
 interface AdminSettingsViewProps {
   storeSettings: StoreSettings;
   adminEmail: string;
   onSaveSettings: (settings: StoreSettings) => Promise<void>;
-  onRestoreDemoIfEmpty: () => Promise<{ seeded: string[]; skipped: string[] }>;
 }
 
-type SettingsTab =
-  | 'Perfil'
-  | 'Empresa y tienda'
-  | 'Notificaciones'
-  | 'Seguridad'
-  | 'Facturación';
+type SettingsTab = 'Perfil' | 'Empresa y tienda' | 'Notificaciones';
 
 export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
   storeSettings,
   adminEmail,
   onSaveSettings,
-  onRestoreDemoIfEmpty,
 }) => {
   const [subTab, setSubTab] = useState<SettingsTab>('Perfil');
   const [draft, setDraft] = useState<StoreSettings>(storeSettings);
   const [saving, setSaving] = useState(false);
-  const [seeding, setSeeding] = useState(false);
+  const [photoFailed, setPhotoFailed] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
     setDraft(storeSettings);
   }, [storeSettings]);
+
+  useEffect(() => {
+    setPhotoFailed(false);
+  }, [draft.adminPhoto]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -40,7 +38,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
       await onSaveSettings(draft);
       setFeedback({
         type: 'ok',
-        text: 'Cambios guardados en Firebase Firestore y aplicados en tiempo real.',
+        text: 'Cambios guardados en Firebase Firestore.',
       });
     } catch (err) {
       setFeedback({
@@ -49,32 +47,6 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
       });
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleRestoreDemo = async () => {
-    setSeeding(true);
-    setFeedback(null);
-    try {
-      const result = await onRestoreDemoIfEmpty();
-      if (result.seeded.length === 0) {
-        setFeedback({
-          type: 'ok',
-          text: 'Todas tus colecciones ya tienen datos reales. No se sobrescribió ningún registro.',
-        });
-      } else {
-        setFeedback({
-          type: 'ok',
-          text: `Se completaron solo colecciones vacías: ${result.seeded.join(', ')}. Tus datos existentes se mantuvieron intactos.`,
-        });
-      }
-    } catch (err) {
-      setFeedback({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Error al verificar colecciones vacías.',
-      });
-    } finally {
-      setSeeding(false);
     }
   };
 
@@ -107,14 +79,14 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
     </div>
   );
 
+  const showPhoto = isSafeImageSrc(draft.adminPhoto) && !photoFailed;
+
   return (
     <form onSubmit={handleSave} className="space-y-5">
-      {/* Sub-tabs */}
+      {/* 3 Tabs */}
       <div className="overflow-x-auto rounded-2xl border border-[#E5E7EB] bg-white p-1.5">
         <div className="flex min-w-max items-center gap-1">
-          {(
-            ['Perfil', 'Empresa y tienda', 'Notificaciones', 'Seguridad', 'Facturación'] as SettingsTab[]
-          ).map((t) => (
+          {(['Perfil', 'Empresa y tienda', 'Notificaciones'] as SettingsTab[]).map((t) => (
             <button
               key={t}
               type="button"
@@ -136,17 +108,45 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
         {subTab === 'Perfil' && (
           <div className="space-y-6">
             <div>
-              <h2 className="font-display text-base font-bold text-[#111318]">
-                Información del perfil
-              </h2>
+              <h2 className="font-display text-base font-bold text-[#111318]">Perfil</h2>
               <p className="mt-0.5 text-xs text-[#6B7280]">
-                Actualiza los datos personales de tu cuenta administradora
+                Foto y datos de contacto de la cuenta administradora
               </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4">
+              {showPhoto ? (
+                <img
+                  src={draft.adminPhoto}
+                  alt={draft.adminName || 'Reyna G'}
+                  referrerPolicy="no-referrer"
+                  onError={() => setPhotoFailed(true)}
+                  className="h-14 w-14 rounded-full border border-[#E5E7EB] object-cover"
+                />
+              ) : (
+                <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[#111318] font-display text-lg font-bold text-white">
+                  {getInitials(draft.adminName || 'Reyna G')}
+                </div>
+              )}
+              <div className="min-w-[220px] flex-1">
+                <label className="block text-xs font-semibold text-[#374151]">
+                  URL de foto de perfil (opcional)
+                </label>
+                <input
+                  type="url"
+                  value={draft.adminPhoto ?? ''}
+                  onChange={(e) => setDraft({ ...draft, adminPhoto: e.target.value })}
+                  placeholder="https://..."
+                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 font-mono-nums text-xs focus:border-[#111318] focus:outline-none"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="block text-xs font-semibold text-[#374151]">Nombre completo</label>
+                <label className="block text-xs font-semibold text-[#374151]">
+                  Nombre completo
+                </label>
                 <input
                   value={draft.adminName ?? 'Reyna G'}
                   onChange={(e) => setDraft({ ...draft, adminName: e.target.value })}
@@ -154,15 +154,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#374151]">Cargo / Rol</label>
-                <input
-                  value={draft.adminRole ?? 'Administradora'}
-                  onChange={(e) => setDraft({ ...draft, adminRole: e.target.value })}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 text-xs focus:border-[#111318] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#374151]">Correo electrónico</label>
+                <label className="block text-xs font-semibold text-[#374151]">Correo</label>
                 <input
                   type="email"
                   value={draft.adminEmail ?? adminEmail}
@@ -175,58 +167,8 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
                 <input
                   value={draft.adminPhone ?? draft.whatsappNumber}
                   onChange={(e) => setDraft({ ...draft, adminPhone: e.target.value })}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 text-xs focus:border-[#111318] focus:outline-none"
+                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 font-mono-nums text-xs focus:border-[#111318] focus:outline-none"
                 />
-              </div>
-            </div>
-
-            <div className="border-t border-[#F3F4F6] pt-5">
-              <h3 className="font-display text-sm font-bold text-[#111318]">
-                Preferencias regionales
-              </h3>
-              <p className="mt-0.5 text-xs text-[#6B7280]">
-                Configura el idioma, moneda principal y zona horaria del panel
-              </p>
-              <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <div>
-                  <label className="block text-xs font-semibold text-[#374151]">Idioma</label>
-                  <select
-                    value={draft.language ?? 'Español (Latinoamérica)'}
-                    onChange={(e) => setDraft({ ...draft, language: e.target.value })}
-                    className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] bg-white px-3 text-xs"
-                  >
-                    <option value="Español (Latinoamérica)">Español (Latinoamérica)</option>
-                    <option value="Español (México)">Español (México)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#374151]">
-                    Moneda principal
-                  </label>
-                  <select
-                    value={draft.currency ?? 'MXN'}
-                    onChange={(e) =>
-                      setDraft({ ...draft, currency: e.target.value as CurrencyCode })
-                    }
-                    className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] bg-white px-3 text-xs font-semibold"
-                  >
-                    <option value="MXN">MXN ($) — Peso mexicano</option>
-                    <option value="USD">USD ($) — Dólar estadounidense</option>
-                    <option value="EUR">EUR (€) — Euro</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#374151]">Zona horaria</label>
-                  <select
-                    value={draft.timezone ?? 'GMT-6 (Ciudad de México)'}
-                    onChange={(e) => setDraft({ ...draft, timezone: e.target.value })}
-                    className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] bg-white px-3 text-xs"
-                  >
-                    <option value="GMT-6 (Ciudad de México)">GMT-6 (Ciudad de México)</option>
-                    <option value="GMT-7 (Hermosillo)">GMT-7 (Hermosillo)</option>
-                    <option value="GMT-5 (Cancún)">GMT-5 (Cancún)</option>
-                  </select>
-                </div>
               </div>
             </div>
           </div>
@@ -236,49 +178,65 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
           <div className="space-y-4">
             <div>
               <h2 className="font-display text-base font-bold text-[#111318]">
-                Empresa y tienda pública
+                Empresa y tienda
               </h2>
               <p className="mt-0.5 text-xs text-[#6B7280]">
-                Estos datos actualizan tu tienda pública Reyna G en tiempo real
+                Nombre, moneda, idioma, zona horaria y datos de la tienda pública
               </p>
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="block text-xs font-semibold text-[#374151]">
-                  Nombre del negocio
-                </label>
+                <label className="block text-xs font-semibold text-[#374151]">Nombre</label>
                 <input
                   value={draft.storeName}
                   onChange={(e) => setDraft({ ...draft, storeName: e.target.value })}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 text-xs font-bold"
+                  placeholder="Reyna G"
+                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 text-xs font-bold focus:border-[#111318] focus:outline-none"
                 />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#374151]">Moneda</label>
+                <select
+                  value={draft.currency ?? 'MXN'}
+                  onChange={(e) =>
+                    setDraft({ ...draft, currency: e.target.value as CurrencyCode })
+                  }
+                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] bg-white px-3 text-xs font-semibold focus:border-[#111318] focus:outline-none"
+                >
+                  <option value="MXN">MXN ($) — Peso mexicano</option>
+                  <option value="USD">USD ($)</option>
+                  <option value="EUR">EUR (€)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#374151]">Idioma</label>
+                <select
+                  value={draft.language ?? 'Español'}
+                  onChange={(e) => setDraft({ ...draft, language: e.target.value })}
+                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] bg-white px-3 text-xs focus:border-[#111318] focus:outline-none"
+                >
+                  <option value="Español">Español</option>
+                  <option value="Español (México)">Español (México)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#374151]">Zona horaria</label>
+                <select
+                  value={draft.timezone ?? 'GMT-6 (Ciudad de México)'}
+                  onChange={(e) => setDraft({ ...draft, timezone: e.target.value })}
+                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] bg-white px-3 text-xs focus:border-[#111318] focus:outline-none"
+                >
+                  <option value="GMT-6 (Ciudad de México)">GMT-6 (Ciudad de México)</option>
+                  <option value="GMT-7 (Hermosillo)">GMT-7 (Hermosillo)</option>
+                  <option value="GMT-5 (Cancún)">GMT-5 (Cancún)</option>
+                </select>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[#374151]">WhatsApp tienda</label>
                 <input
                   value={draft.whatsappNumber}
                   onChange={(e) => setDraft({ ...draft, whatsappNumber: e.target.value })}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 font-mono-nums text-xs"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-[#374151]">
-                  Barra superior promocional
-                </label>
-                <input
-                  value={draft.promoBarText}
-                  onChange={(e) => setDraft({ ...draft, promoBarText: e.target.value })}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#374151]">
-                  Título del banner principal
-                </label>
-                <input
-                  value={draft.bannerTitle}
-                  onChange={(e) => setDraft({ ...draft, bannerTitle: e.target.value })}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 text-xs"
+                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 font-mono-nums text-xs focus:border-[#111318] focus:outline-none"
                 />
               </div>
               <div>
@@ -292,17 +250,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
                   onChange={(e) =>
                     setDraft({ ...draft, freeShippingThreshold: Number(e.target.value) })
                   }
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 font-mono-nums text-xs"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-[#374151]">
-                  URL de imagen banner principal
-                </label>
-                <input
-                  value={draft.bannerImage}
-                  onChange={(e) => setDraft({ ...draft, bannerImage: e.target.value })}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 font-mono-nums text-xs"
+                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 font-mono-nums text-xs focus:border-[#111318] focus:outline-none"
                 />
               </div>
             </div>
@@ -312,134 +260,31 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
         {subTab === 'Notificaciones' && (
           <div className="space-y-4">
             <div>
-              <h2 className="font-display text-base font-bold text-[#111318]">
-                Notificaciones rápidas
-              </h2>
+              <h2 className="font-display text-base font-bold text-[#111318]">Notificaciones</h2>
               <p className="mt-0.5 text-xs text-[#6B7280]">
-                Configura alertas inmediatas y resúmenes automáticos
+                Activa o desactiva las alertas principales de tu tienda
               </p>
             </div>
 
             <div className="divide-y divide-[#F3F4F6]">
               <ToggleRow
                 title="Alertas de stock bajo"
-                subtitle={`Recibe un aviso cuando un producto tenga menos de ${draft.lowStockThreshold ?? 20} unidades`}
+                subtitle={`Avisa cuando un producto tenga menos de ${draft.lowStockThreshold ?? 20} piezas`}
                 checked={draft.notifyLowStock ?? true}
                 onChange={(v) => setDraft({ ...draft, notifyLowStock: v })}
               />
               <ToggleRow
                 title="Resumen diario de ventas"
-                subtitle="Prepara un reporte automático al cierre del día (GMT-6)"
+                subtitle="Prepara un resumen al cierre del día (GMT-6)"
                 checked={draft.notifyDailySummary ?? true}
                 onChange={(v) => setDraft({ ...draft, notifyDailySummary: v })}
               />
               <ToggleRow
                 title="Mensajes de clientes"
-                subtitle="Notificaciones en tiempo real en la bandeja de entrada"
+                subtitle="Recibe avisos cuando un cliente te escriba"
                 checked={draft.notifyCustomerMessages ?? true}
                 onChange={(v) => setDraft({ ...draft, notifyCustomerMessages: v })}
               />
-            </div>
-
-            <div className="max-w-xs border-t border-[#F3F4F6] pt-4">
-              <label className="block text-xs font-semibold text-[#374151]">
-                Umbral global de stock bajo (unidades)
-              </label>
-              <input
-                type="number"
-                min={1}
-                value={draft.lowStockThreshold ?? 20}
-                onChange={(e) =>
-                  setDraft({ ...draft, lowStockThreshold: Math.max(1, Number(e.target.value) || 20) })
-                }
-                className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 font-mono-nums text-xs"
-              />
-            </div>
-          </div>
-        )}
-
-        {subTab === 'Seguridad' && (
-          <div className="space-y-4 text-xs">
-            <h2 className="font-display text-base font-bold text-[#111318]">
-              Seguridad y acceso con Firebase
-            </h2>
-            <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4 leading-relaxed text-[#4B5563]">
-              <p className="font-bold text-[#111318]">Cuenta administradora autorizada</p>
-              <p className="mt-1 font-mono-nums">{adminEmail}</p>
-              <p className="mt-2">
-                El inicio de sesión está protegido por Firebase Authentication y las reglas de
-                seguridad de Cloud Firestore. Ningún otro usuario puede leer pedidos, clientes,
-                proveedores ni modificar tu catálogo.
-              </p>
-            </div>
-
-            <div className="border-t border-[#F3F4F6] pt-4">
-              <p className="font-bold text-[#111318]">Datos de demostración (modo seguro)</p>
-              <p className="mt-1 text-[#6B7280]">
-                Este botón solo rellena colecciones vacías (proveedores, categorías, clientes,
-                mensajes o reportes). Nunca borra ni sobrescribe tus productos ni pedidos reales.
-              </p>
-              <button
-                type="button"
-                disabled={seeding}
-                onClick={handleRestoreDemo}
-                className="mt-3 inline-flex items-center gap-2 rounded-xl border border-[#E5E7EB] bg-white px-4 py-2 text-xs font-semibold text-[#111318] hover:bg-[#F4F5F7] disabled:opacity-50"
-              >
-                <Database className="h-3.5 w-3.5" />
-                {seeding ? 'Verificando colecciones...' : 'Restaurar datos de demostración'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {subTab === 'Facturación' && (
-          <div className="space-y-4">
-            <div>
-              <h2 className="font-display text-base font-bold text-[#111318]">
-                Datos de facturación (MX)
-              </h2>
-              <p className="mt-0.5 text-xs text-[#6B7280]">
-                Información fiscal para comprobantes y resúmenes de pedidos
-              </p>
-            </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label className="block text-xs font-semibold text-[#374151]">RFC</label>
-                <input
-                  value={draft.businessRfc ?? ''}
-                  onChange={(e) => setDraft({ ...draft, businessRfc: e.target.value })}
-                  placeholder="XAXX010101000"
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 font-mono-nums text-xs uppercase"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#374151]">Serie de factura</label>
-                <input
-                  value={draft.invoiceSeries ?? 'RG-2026'}
-                  onChange={(e) => setDraft({ ...draft, invoiceSeries: e.target.value })}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 font-mono-nums text-xs"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-[#374151]">Dirección fiscal</label>
-                <input
-                  value={draft.businessAddress ?? ''}
-                  onChange={(e) => setDraft({ ...draft, businessAddress: e.target.value })}
-                  placeholder="Calle, colonia, alcaldía, CDMX"
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 text-xs"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-[#374151]">
-                  Correo para facturación
-                </label>
-                <input
-                  type="email"
-                  value={draft.billingEmail ?? adminEmail}
-                  onChange={(e) => setDraft({ ...draft, billingEmail: e.target.value })}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 text-xs"
-                />
-              </div>
             </div>
           </div>
         )}

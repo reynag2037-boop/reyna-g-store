@@ -1,18 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Calendar,
   Download,
   Wallet,
-  PieChart as PieChartIcon,
+  TrendingUp,
   ShoppingBag,
-  FileText,
-  MoreHorizontal,
+  BarChart3,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell,
   LineChart,
   Line,
   XAxis,
@@ -22,15 +17,14 @@ import {
 } from 'recharts';
 import { AdminViewMode, CurrencyCode, OrderRecord, Product } from '../../types/store';
 import { AdminSection } from '../../types/admin';
-import { MONTHLY_REVENUE_SERIES } from '../../data/adminSeed';
 import {
   downloadCsvFile,
   formatCompactCurrency,
   formatCurrency,
   formatRelativeMexicoTime,
   getEstimatedCost,
-  getEstimatedSold,
   getStockStatus,
+  MEXICO_TZ,
 } from '../../utils/adminFormat';
 import { KpiCard, ProductThumb, StatusBadge } from './AdminUI';
 
@@ -43,10 +37,43 @@ interface AdminDashboardViewProps {
   onNavigate: (section: AdminSection) => void;
 }
 
-const DONUT_DATA = [
-  { name: 'Respuesta rápida', value: 90, color: '#111318' },
-  { name: 'Restante', value: 10, color: '#E5E7EB' },
-];
+type DashboardPeriod = 'Hoy' | 'Semana' | 'Mes';
+
+const MONTHS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+
+function getMexicoDateParts(iso: string): { year: number; month: number; day: number } | null {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: MEXICO_TZ,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+    const year = Number(parts.find((p) => p.type === 'year')?.value);
+    const month = Number(parts.find((p) => p.type === 'month')?.value) - 1;
+    const day = Number(parts.find((p) => p.type === 'day')?.value);
+    if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) return null;
+    return { year, month, day };
+  } catch {
+    return { year: date.getFullYear(), month: date.getMonth(), day: date.getDate() };
+  }
+}
+
+function isOrderInPeriod(order: OrderRecord, period: DashboardPeriod): boolean {
+  const d = new Date(order.createdAt);
+  if (Number.isNaN(d.getTime())) return false;
+  const now = new Date();
+  if (period === 'Hoy') {
+    const a = getMexicoDateParts(order.createdAt);
+    const b = getMexicoDateParts(now.toISOString());
+    return Boolean(a && b && a.year === b.year && a.month === b.month && a.day === b.day);
+  }
+  const diffDays = (now.getTime() - d.getTime()) / 86400000;
+  if (period === 'Semana') return diffDays >= -1 && diffDays <= 7;
+  return diffDays >= -1 && diffDays <= 30;
+}
 
 export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   products,
@@ -56,285 +83,235 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   viewMode,
   onNavigate,
 }) => {
-  const [period, setPeriod] = useState<'Semanal' | 'Mensual' | 'Anual'>('Mensual');
-  const [rangeLabel, setRangeLabel] = useState('Últimos 30 días (GMT-6)');
+  const [period, setPeriod] = useState<DashboardPeriod>('Mes');
+
+  const productById = useMemo(() => {
+    const map = new Map<string, Product>();
+    products.forEach((p) => map.set(p.id, p));
+    return map;
+  }, [products]);
+
+  const validOrders = useMemo(
+    () => orders.filter((o) => o.status !== 'Cancelado'),
+    [orders]
+  );
+
+  const periodOrders = useMemo(
+    () => validOrders.filter((o) => isOrderInPeriod(o, period)),
+    [validOrders, period]
+  );
 
   const stats = useMemo(() => {
-    const ordersRevenue = orders
-      .filter((o) => o.status !== 'Cancelado')
-      .reduce((acc, o) => acc + (Number(o.total) || 0), 0);
-    const catalogSoldRevenue = products.reduce(
-      (acc, p) => acc + p.price * Math.max(1, Math.min(20, Math.round(getEstimatedSold(p) / 40))),
-      0
-    );
-    const totalRevenue = ordersRevenue > 0 ? ordersRevenue : catalogSoldRevenue;
-    const totalCost = products.reduce(
-      (acc, p) =>
-        acc + getEstimatedCost(p) * Math.max(1, Math.min(20, Math.round(getEstimatedSold(p) / 40))),
-      0
-    );
-    const profit = Math.max(Math.round(totalRevenue * 0.42), totalRevenue - totalCost);
-    const mult = period === 'Semanal' ? 0.25 : period === 'Anual' ? 12 : 1;
+    let revenue = 0;
+    let cost = 0;
 
+    periodOrders.forEach((ord) => {
+      revenue += Number(ord.total) || 0;
+      (ord.items || []).forEach((item) => {
+        const prod = productById.get(item.productId);
+        const unitCost = prod ? getEstimatedCost(prod) : 0;
+        cost += unitCost * (Number(item.quantity) || 0);
+      });
+    });
+
+    const profit = revenue > 0 ? Math.max(0, revenue - cost) : 0;
     return {
-      profit: profit * mult,
-      revenue: totalRevenue * mult,
-      ordersValue: Math.max(orders.length * 14, products.length * 6) * (period === 'Semanal' ? 1 : period === 'Anual' ? 12 : 1),
-      invoices: Math.max(orders.length, Math.round(products.length * 1.4)) * (period === 'Semanal' ? 1 : period === 'Anual' ? 12 : 1),
+      profit,
+      revenue,
+      ordersCount: periodOrders.length,
     };
-  }, [orders, products, period]);
+  }, [periodOrders, productById]);
+
+  const monthlySeries = useMemo(() => {
+    const totals = new Array<number>(12).fill(0);
+    const currentYear = getMexicoDateParts(new Date().toISOString())?.year ?? new Date().getFullYear();
+
+    validOrders.forEach((ord) => {
+      const parts = getMexicoDateParts(ord.createdAt);
+      if (parts && parts.year === currentYear && parts.month >= 0 && parts.month < 12) {
+        totals[parts.month] += Number(ord.total) || 0;
+      }
+    });
+
+    return MONTHS.map((month, idx) => ({
+      month,
+      ventas: Math.round(totals[idx] * 100) / 100,
+    }));
+  }, [validOrders]);
+
+  const hasAnySales = validOrders.length > 0 && validOrders.some((o) => (Number(o.total) || 0) > 0);
 
   const bestSelling = useMemo(() => {
-    return [...products]
-      .sort((a, b) => getEstimatedSold(b) - getEstimatedSold(a))
+    const tally = new Map<
+      string,
+      { key: string; name: string; sku: string; image?: string; price: number; cost: number; sold: number; stock: number; status: string; tagColor?: string }
+    >();
+
+    validOrders.forEach((ord) => {
+      (ord.items || []).forEach((item) => {
+        const prod = productById.get(item.productId);
+        const key = item.productId || item.name;
+        const existing = tally.get(key);
+        const qty = Math.max(0, Number(item.quantity) || 0);
+        if (existing) {
+          existing.sold += qty;
+        } else {
+          tally.set(key, {
+            key,
+            name: prod?.name || item.name,
+            sku: prod?.sku || '—',
+            image: prod?.images?.[0] || item.image,
+            price: prod?.price ?? (Number(item.price) || 0),
+            cost: prod ? getEstimatedCost(prod) : 0,
+            sold: qty,
+            stock: prod?.stock ?? 0,
+            status: prod ? getStockStatus(prod, lowStockThreshold) : 'En stock',
+            tagColor: prod?.tagColor,
+          });
+        }
+      });
+    });
+
+    return Array.from(tally.values())
+      .sort((a, b) => b.sold - a.sold)
       .slice(0, 5);
-  }, [products]);
+  }, [validOrders, productById, lowStockThreshold]);
 
   const recentOrders = useMemo(() => orders.slice(0, 5), [orders]);
 
   const handleExportCsv = () => {
     downloadCsvFile(
       `reyna-g-resumen-${period.toLowerCase()}.csv`,
-      ['SKU', 'Producto', 'Categoría', 'Precio', 'Costo', 'Stock', 'Vendidos', 'Estado'],
-      products.map((p) => [
-        p.sku,
-        p.name,
-        p.category,
-        p.price,
-        getEstimatedCost(p),
-        p.stock,
-        getEstimatedSold(p),
-        getStockStatus(p, lowStockThreshold),
-      ])
+      ['Período', 'Ganancia total', 'Ingresos totales', 'Total de pedidos'],
+      [[period, stats.profit, stats.revenue, stats.ordersCount]]
     );
   };
 
-  const chartSeries = useMemo(() => {
-    const scale = period === 'Semanal' ? 0.35 : period === 'Anual' ? 1.8 : 1;
-    return MONTHLY_REVENUE_SERIES.map((pt) => ({
-      ...pt,
-      ingresos: Math.round(pt.ingresos * scale),
-    }));
-  }, [period]);
-
   return (
     <div className="space-y-6">
-      {/* Control Strip */}
+      {/* Period Selector + Export CSV */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="inline-flex items-center gap-2 rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2 text-xs font-medium text-[#111318]">
-            <Calendar className="h-4 w-4 text-[#6B7280]" />
-            <select
-              value={rangeLabel}
-              onChange={(e) => setRangeLabel(e.target.value)}
-              className="bg-transparent text-xs font-semibold text-[#111318] focus:outline-none"
+        <div className="inline-flex items-center gap-1 rounded-xl border border-[#E5E7EB] bg-white p-1">
+          {(['Hoy', 'Semana', 'Mes'] as DashboardPeriod[]).map((p) => (
+            <button
+              key={p}
+              type="button"
+              onClick={() => setPeriod(p)}
+              className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                period === p
+                  ? 'bg-[#111318] text-white'
+                  : 'text-[#6B7280] hover:text-[#111318]'
+              }`}
             >
-              <option value="Últimos 7 días (GMT-6)">Últimos 7 días (GMT-6)</option>
-              <option value="Últimos 30 días (GMT-6)">Últimos 30 días (GMT-6)</option>
-              <option value="Últimos 90 días (GMT-6)">Últimos 90 días (GMT-6)</option>
-              <option value="Todo el año 2026">Todo el año 2026</option>
-            </select>
-          </div>
-          <span className="hidden text-xs text-[#6B7280] sm:inline">
-            Hora local: Ciudad de México (GMT-6)
-          </span>
+              {p}
+            </button>
+          ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="inline-flex items-center gap-2 rounded-xl border border-[#E5E7EB] bg-white px-3 py-1.5 text-xs">
-            <span className="text-[#6B7280]">Período:</span>
-            <select
-              value={period}
-              onChange={(e) => setPeriod(e.target.value as 'Semanal' | 'Mensual' | 'Anual')}
-              className="bg-transparent font-semibold text-[#111318] focus:outline-none"
-            >
-              <option value="Semanal">Semanal</option>
-              <option value="Mensual">Mensual</option>
-              <option value="Anual">Anual</option>
-            </select>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#111318] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#22242A] whitespace-nowrap shrink-0"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Exportar CSV
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={handleExportCsv}
+          className="inline-flex items-center gap-2 rounded-xl bg-[#111318] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#22242A] whitespace-nowrap shrink-0"
+        >
+          <Download className="h-3.5 w-3.5" />
+          Exportar CSV
+        </button>
       </div>
 
-      {/* 4 KPIs */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {/* 3 Simple KPIs (Real data only, $0 when no sales) */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <KpiCard
           icon={<Wallet className="h-4 w-4" />}
           label="Ganancia total"
           value={formatCurrency(stats.profit, currency)}
-          delta="+23.45%"
-          trend="up"
+          subtitle={`Período: ${period}`}
         />
         <KpiCard
-          icon={<PieChartIcon className="h-4 w-4" />}
+          icon={<TrendingUp className="h-4 w-4" />}
           label="Ingresos totales"
           value={formatCurrency(stats.revenue, currency)}
-          delta="+14.80%"
-          trend="up"
+          subtitle={`Período: ${period}`}
         />
         <KpiCard
           icon={<ShoppingBag className="h-4 w-4" />}
           label="Total de pedidos"
-          value={stats.ordersValue.toLocaleString('es-MX')}
-          delta="+18.40%"
-          trend="up"
-        />
-        <KpiCard
-          icon={<FileText className="h-4 w-4" />}
-          label="Total de facturas"
-          value={stats.invoices.toLocaleString('es-MX')}
-          delta="-2.10%"
-          trend="down"
+          value={stats.ordersCount.toLocaleString('es-MX')}
+          subtitle={`Período: ${period}`}
         />
       </div>
 
-      {/* Charts Row */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Donut Card: Rendimiento de ventas */}
-        <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.03)] lg:col-span-5">
-          <div className="flex items-start justify-between">
-            <div>
-              <h2 className="font-display text-base font-bold text-[#111318]">
-                Rendimiento de ventas
-              </h2>
-              <p className="mt-0.5 text-xs text-[#6B7280]">
-                Desempeño operativo de los últimos 30 días
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('analitica')}
-              aria-label="Ver analítica detallada"
-              className="rounded-lg p-1.5 text-[#6B7280] hover:bg-[#F4F5F7]"
-            >
-              <MoreHorizontal className="h-4 w-4" />
-            </button>
+      {/* Single Simple Line Chart: Ventas (Ene - Dic) */}
+      <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-base font-bold text-[#111318]">Ventas</h2>
+            <p className="mt-0.5 text-xs text-[#6B7280]">
+              Resumen mensual de enero a diciembre ({currency})
+            </p>
           </div>
-
-          <div className="mt-5 grid grid-cols-1 items-center gap-6 sm:grid-cols-2">
-            <div className="relative mx-auto h-48 w-48">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={DONUT_DATA}
-                    dataKey="value"
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={62}
-                    outerRadius={84}
-                    startAngle={90}
-                    endAngle={-270}
-                    stroke="none"
-                  >
-                    {DONUT_DATA.map((entry) => (
-                      <Cell key={entry.name} fill={entry.color} />
-                    ))}
-                  </Pie>
-                </PieChart>
-              </ResponsiveContainer>
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                <span className="font-display text-3xl font-bold text-[#111318] tabular-nums">
-                  90%
-                </span>
-                <span className="mt-0.5 text-[11px] font-semibold text-[#0F7A4A]">
-                  ▲ +12.5%
-                </span>
-              </div>
-            </div>
-
-            <div className="space-y-4">
-              {[
-                { label: 'Respuesta rápida', pct: 90 },
-                { label: 'Entrega rápida', pct: 75 },
-                { label: 'Opiniones', pct: 60 },
-              ].map((bar) => (
-                <div key={bar.label}>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-[#6B7280]">{bar.label}</span>
-                    <span className="font-bold text-[#111318] tabular-nums">{bar.pct}%</span>
-                  </div>
-                  <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[#F3F4F6]">
-                    <div
-                      className="h-full rounded-full bg-[#111318]"
-                      style={{ width: `${bar.pct}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+          <span className="text-[11px] font-medium text-[#9CA3AF]">
+            Ciudad de México (GMT-6)
+          </span>
         </div>
 
-        {/* Line Chart Card: Analítica de ventas */}
-        <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.03)] lg:col-span-7">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="font-display text-base font-bold text-[#111318]">
-                Analítica de ventas
-              </h2>
-              <p className="mt-0.5 text-xs text-[#6B7280]">
-                Evolución de ingresos mensuales ({currency})
-              </p>
-            </div>
-            <span className="rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-1 text-xs font-semibold text-[#374151]">
-              {period}
-            </span>
-          </div>
+        <div className="relative mt-4 h-64 w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={monthlySeries} margin={{ top: 12, right: 16, left: 0, bottom: 0 }}>
+              <CartesianGrid stroke="#F3F4F6" strokeDasharray="3 3" vertical={false} />
+              <XAxis
+                dataKey="month"
+                tick={{ fill: '#6B7280', fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
+              />
+              <YAxis
+                domain={hasAnySales ? [0, 'auto'] : [0, 1000]}
+                tick={{ fill: '#9CA3AF', fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
+                tickFormatter={(v) => `$${Number(v).toLocaleString('es-MX')}`}
+              />
+              <Tooltip
+                contentStyle={{
+                  backgroundColor: '#111318',
+                  border: 'none',
+                  borderRadius: '10px',
+                  color: '#FFFFFF',
+                  fontSize: '12px',
+                  padding: '8px 12px',
+                }}
+                labelStyle={{ color: '#9CA3AF', marginBottom: '2px' }}
+                formatter={(val: unknown) => [formatCurrency(Number(val), currency), 'Ventas']}
+              />
+              <Line
+                type="monotone"
+                dataKey="ventas"
+                stroke="#111318"
+                strokeWidth={2.5}
+                dot={{ r: 3.5, fill: '#FFFFFF', stroke: '#111318', strokeWidth: 2 }}
+                activeDot={{ r: 6, fill: '#111318', stroke: '#FFFFFF', strokeWidth: 2 }}
+              />
+            </LineChart>
+          </ResponsiveContainer>
 
-          <div className="mt-4 h-56 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={chartSeries} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
-                <CartesianGrid stroke="#F3F4F6" strokeDasharray="3 3" vertical={false} />
-                <XAxis
-                  dataKey="month"
-                  tick={{ fill: '#6B7280', fontSize: 11 }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <YAxis
-                  tick={{ fill: '#9CA3AF', fontSize: 11 }}
-                  axisLine={false}
-                  tickLine={false}
-                  tickFormatter={(v) => `${Math.round(v / 1000)}k`}
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#111318',
-                    border: 'none',
-                    borderRadius: '10px',
-                    color: '#FFFFFF',
-                    fontSize: '12px',
-                    padding: '8px 12px',
-                  }}
-                  labelStyle={{ color: '#9CA3AF', marginBottom: '2px' }}
-                  formatter={(val: unknown) => [formatCurrency(Number(val), currency), 'Ingresos']}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="ingresos"
-                  stroke="#111318"
-                  strokeWidth={2.5}
-                  dot={{ r: 4, fill: '#FFFFFF', stroke: '#111318', strokeWidth: 2 }}
-                  activeDot={{ r: 6, fill: '#111318', stroke: '#FFFFFF', strokeWidth: 2 }}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
+          {!hasAnySales && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
+              <div className="flex max-w-sm flex-col items-center rounded-2xl border border-[#E5E7EB] bg-white/95 px-6 py-5 text-center shadow-sm">
+                <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-xl bg-[#F4F5F7] text-[#6B7280]">
+                  <BarChart3 className="h-5 w-5" />
+                </div>
+                <p className="text-xs font-medium leading-relaxed text-[#374151]">
+                  Aún no hay ventas. Cuando hagas tu primera venta, aquí verás tus gráficas.
+                </p>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
       {/* Bottom Row: Best Selling + Recent Orders */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <div className="rounded-2xl border border-[#E5E7EB] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.03)] lg:col-span-8">
+        <div className="rounded-2xl border border-[#E5E7EB] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.03)] lg:col-span-7">
           <div className="flex items-center justify-between px-5 py-4">
             <h2 className="font-display text-base font-bold text-[#111318]">
               Productos más vendidos
@@ -344,55 +321,54 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               onClick={() => onNavigate('productos')}
               className="rounded-lg border border-[#E5E7EB] px-3 py-1.5 text-xs font-semibold text-[#374151] hover:bg-[#F4F5F7]"
             >
-              Ver catálogo
+              Ver productos
             </button>
           </div>
 
-          {viewMode === 'mobile' ? (
-            <div className="divide-y divide-[#F3F4F6] px-4 pb-4">
-              {bestSelling.map((p) => {
-                const st = getStockStatus(p, lowStockThreshold);
-                return (
-                  <div key={p.id} className="flex items-center gap-3 py-3.5">
-                    <ProductThumb image={p.images?.[0]} name={p.name} tagColor={p.tagColor} />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-[#111318]">{p.name}</p>
-                      <p className="mt-0.5 text-xs text-[#6B7280] tabular-nums">
-                        {formatCompactCurrency(p.price, currency)} · Costo{' '}
-                        {formatCompactCurrency(getEstimatedCost(p), currency)} · Stock {p.stock}
-                      </p>
-                    </div>
-                    <StatusBadge status={st} />
+          {bestSelling.length === 0 ? (
+            <div className="border-t border-[#F3F4F6] px-6 py-12 text-center text-xs text-[#6B7280]">
+              Aún no hay ventas. Cuando hagas tu primera venta, aquí verás tus productos más vendidos.
+            </div>
+          ) : viewMode === 'mobile' ? (
+            <div className="divide-y divide-[#F3F4F6] border-t border-[#F3F4F6] px-4 pb-4">
+              {bestSelling.map((p) => (
+                <div key={p.key} className="flex items-center gap-3 py-3.5">
+                  <ProductThumb image={p.image} name={p.name} tagColor={p.tagColor} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-[#111318]">{p.name}</p>
+                    <p className="mt-0.5 text-xs text-[#6B7280] tabular-nums">
+                      {formatCompactCurrency(p.price, currency)} · {p.sold} vendidos · Stock {p.stock}
+                    </p>
                   </div>
-                );
-              })}
+                  <StatusBadge status={p.status} />
+                </div>
+              ))}
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[640px] text-left text-xs">
-                <thead className="border-y border-[#F3F4F6] bg-[#F9FAFB] font-semibold text-[#6B7280]">
+            <div className="overflow-x-auto border-t border-[#F3F4F6]">
+              <table className="w-full min-w-[540px] text-left text-xs">
+                <thead className="bg-[#F9FAFB] font-semibold text-[#6B7280]">
                   <tr>
                     <th className="px-5 py-3">Producto</th>
                     <th className="px-3 py-3">Precio</th>
-                    <th className="px-3 py-3">Costo</th>
                     <th className="px-3 py-3">Vendidos</th>
-                    <th className="px-3 py-3">En stock</th>
+                    <th className="px-3 py-3">Stock</th>
                     <th className="px-5 py-3 text-right">Estado</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#F3F4F6]">
                   {bestSelling.map((p) => (
-                    <tr key={p.id} className="hover:bg-[#F9FAFB]">
+                    <tr key={p.key} className="hover:bg-[#F9FAFB]">
                       <td className="px-5 py-3">
                         <div className="flex items-center gap-3">
                           <ProductThumb
-                            image={p.images?.[0]}
+                            image={p.image}
                             name={p.name}
                             tagColor={p.tagColor}
                             size="sm"
                           />
                           <div className="min-w-0">
-                            <p className="max-w-[210px] truncate font-semibold text-[#111318]">
+                            <p className="max-w-[200px] truncate font-semibold text-[#111318]">
                               {p.name}
                             </p>
                             <p className="text-[11px] text-[#9CA3AF]">{p.sku}</p>
@@ -402,15 +378,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                       <td className="px-3 py-3 font-semibold text-[#111318] tabular-nums">
                         {formatCompactCurrency(p.price, currency)}
                       </td>
-                      <td className="px-3 py-3 text-[#6B7280] tabular-nums">
-                        {formatCompactCurrency(getEstimatedCost(p), currency)}
-                      </td>
-                      <td className="px-3 py-3 text-[#374151] tabular-nums">
-                        {getEstimatedSold(p)} pzs
-                      </td>
+                      <td className="px-3 py-3 text-[#374151] tabular-nums">{p.sold} pzs</td>
                       <td className="px-3 py-3 text-[#374151] tabular-nums">{p.stock} pzs</td>
                       <td className="px-5 py-3 text-right">
-                        <StatusBadge status={getStockStatus(p, lowStockThreshold)} />
+                        <StatusBadge status={p.status} />
                       </td>
                     </tr>
                   ))}
@@ -420,7 +391,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           )}
         </div>
 
-        <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.03)] lg:col-span-4">
+        <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.03)] lg:col-span-5">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-base font-bold text-[#111318]">Pedidos recientes</h2>
             <button
@@ -434,9 +405,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
           <div className="mt-4 divide-y divide-[#F3F4F6]">
             {recentOrders.length === 0 ? (
-              <p className="py-8 text-center text-xs text-[#6B7280]">
-                Aún no hay pedidos registrados.
-              </p>
+              <p className="py-10 text-center text-xs text-[#6B7280]">Sin pedidos aún</p>
             ) : (
               recentOrders.map((ord) => (
                 <div key={ord.id} className="flex items-center gap-3 py-3">

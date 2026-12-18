@@ -3,15 +3,12 @@ import {
   ShoppingBag,
   CheckCircle2,
   Clock,
-  XCircle,
-  Download,
   Eye,
   X,
   MessageCircle,
 } from 'lucide-react';
 import { AdminViewMode, CurrencyCode, OrderRecord, OrderStatus } from '../../types/store';
 import {
-  downloadCsvFile,
   formatCurrency,
   formatMexicoDate,
   formatMexicoTime,
@@ -28,6 +25,21 @@ interface AdminOrdersViewProps {
 
 type OrderTab = 'Todos' | 'Completados' | 'Pendientes' | 'Cancelados';
 
+const ORDER_STATUSES: OrderStatus[] = [
+  'Pendiente',
+  'Procesando',
+  'Pagado',
+  'Enviado',
+  'Entregado',
+  'Completado',
+  'Cancelado',
+];
+
+function formatOrderCode(orderNumber: string): string {
+  const clean = String(orderNumber || '').replace(/^#/, '');
+  return clean.toUpperCase().startsWith('ORD-') ? `#${clean}` : `#ORD-${clean}`;
+}
+
 export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
   orders,
   currency,
@@ -39,7 +51,7 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
   const [page, setPage] = useState(1);
   const [selectedOrder, setSelectedOrder] = useState<OrderRecord | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
-  const pageSize = 6;
+  const pageSize = 8;
 
   const counts = useMemo(() => {
     const completed = orders.filter((o) =>
@@ -48,8 +60,7 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
     const pending = orders.filter((o) =>
       ['Pendiente', 'Procesando', 'Enviado'].includes(o.status)
     ).length;
-    const cancelled = orders.filter((o) => o.status === 'Cancelado').length;
-    return { total: orders.length, completed, pending, cancelled };
+    return { total: orders.length, completed, pending };
   }, [orders]);
 
   const filtered = useMemo(() => {
@@ -68,23 +79,6 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
 
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
 
-  const handleExport = () => {
-    downloadCsvFile(
-      'reyna-g-pedidos.csv',
-      ['ID Pedido', 'Cliente', 'Teléfono', 'Dirección', 'Artículos', 'Fecha', 'Total', 'Estado'],
-      filtered.map((o) => [
-        `#${o.orderNumber}`,
-        o.customerName,
-        o.customerPhone,
-        o.customerAddress,
-        o.items?.map((i) => `${i.quantity}x ${i.name}`).join(' | '),
-        formatMexicoDate(o.createdAt),
-        o.total,
-        o.status,
-      ])
-    );
-  };
-
   const handleChangeStatus = async (id: string, status: OrderStatus) => {
     setUpdatingId(id);
     try {
@@ -97,50 +91,22 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Header action bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-[#6B7280]">
-          Pedidos sincronizados en tiempo real con Firebase Firestore
-        </p>
-        <button
-          type="button"
-          onClick={handleExport}
-          className="inline-flex items-center gap-2 rounded-xl bg-[#111318] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#22242A] whitespace-nowrap shrink-0"
-        >
-          <Download className="h-3.5 w-3.5" />
-          Exportar CSV
-        </button>
-      </div>
-
-      {/* 4 KPIs */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {/* 3 KPIs (Real counts only) */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <KpiCard
           icon={<ShoppingBag className="h-4 w-4" />}
           label="Total de pedidos"
           value={counts.total.toLocaleString('es-MX')}
-          delta="+18.40%"
-          trend="up"
         />
         <KpiCard
           icon={<CheckCircle2 className="h-4 w-4" />}
           label="Pedidos completados"
           value={counts.completed.toLocaleString('es-MX')}
-          delta="+9.15%"
-          trend="up"
         />
         <KpiCard
           icon={<Clock className="h-4 w-4" />}
           label="Pedidos pendientes"
           value={counts.pending.toLocaleString('es-MX')}
-          delta="+4.20%"
-          trend="warn"
-        />
-        <KpiCard
-          icon={<XCircle className="h-4 w-4" />}
-          label="Pedidos cancelados"
-          value={counts.cancelled.toLocaleString('es-MX')}
-          delta="-2.10%"
-          trend="down"
         />
       </div>
 
@@ -171,7 +137,7 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
 
         {paged.length === 0 ? (
           <div className="border-t border-[#F3F4F6] py-14 text-center text-xs text-[#6B7280]">
-            No hay pedidos en esta categoría todavía.
+            Sin pedidos aún
           </div>
         ) : viewMode === 'mobile' ? (
           <div className="divide-y divide-[#F3F4F6] border-t border-[#F3F4F6] px-4">
@@ -180,7 +146,7 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="font-mono-nums text-sm font-bold text-[#111318]">
-                      #{o.orderNumber}
+                      {formatOrderCode(o.orderNumber)}
                     </p>
                     <p className="text-xs font-medium text-[#374151]">{o.customerName}</p>
                     <p className="text-[11px] text-[#9CA3AF]">
@@ -216,13 +182,11 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
                     onChange={(e) => handleChangeStatus(o.id, e.target.value as OrderStatus)}
                     className="h-9 flex-1 rounded-xl border border-[#E5E7EB] bg-white px-2.5 text-xs font-semibold text-[#111318]"
                   >
-                    {['Pendiente', 'Procesando', 'Pagado', 'Enviado', 'Entregado', 'Completado', 'Cancelado'].map(
-                      (st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      )
-                    )}
+                    {ORDER_STATUSES.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
                   </select>
                   <button
                     type="button"
@@ -230,7 +194,7 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
                     className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#111318] px-3.5 text-xs font-semibold text-white"
                   >
                     <Eye className="h-3.5 w-3.5" />
-                    Detalle
+                    Ver detalle
                   </button>
                 </div>
               </div>
@@ -247,14 +211,14 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
                   <th className="px-3 py-3">Fecha</th>
                   <th className="px-3 py-3">Total</th>
                   <th className="px-3 py-3">Estado</th>
-                  <th className="px-5 py-3 text-right">Acciones</th>
+                  <th className="px-5 py-3 text-right">Acción</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F3F4F6]">
                 {paged.map((o) => (
                   <tr key={o.id} className="hover:bg-[#F9FAFB]">
-                    <td className="px-5 py-3 font-mono-nums font-semibold text-[#111318]">
-                      #{o.orderNumber}
+                    <td className="px-5 py-3 font-mono-nums font-semibold text-[#111318] whitespace-nowrap">
+                      {formatOrderCode(o.orderNumber)}
                     </td>
                     <td className="px-3 py-3">
                       <p className="font-medium text-[#111318]">{o.customerName}</p>
@@ -285,20 +249,18 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
                         onChange={(e) => handleChangeStatus(o.id, e.target.value as OrderStatus)}
                         className="rounded-full border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#111318] focus:outline-none"
                       >
-                        {['Pendiente', 'Procesando', 'Pagado', 'Enviado', 'Entregado', 'Completado', 'Cancelado'].map(
-                          (st) => (
-                            <option key={st} value={st}>
-                              {st}
-                            </option>
-                          )
-                        )}
+                        {ORDER_STATUSES.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
                       </select>
                     </td>
                     <td className="px-5 py-3 text-right">
                       <button
                         type="button"
                         onClick={() => setSelectedOrder(o)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] px-2.5 py-1.5 text-[11px] font-semibold text-[#374151] hover:bg-[#F4F5F7]"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] px-2.5 py-1.5 text-[11px] font-semibold text-[#374151] hover:bg-[#F4F5F7] whitespace-nowrap"
                       >
                         <Eye className="h-3.5 w-3.5" />
                         Ver detalle
@@ -333,7 +295,7 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
             <div className="flex items-center justify-between border-b border-[#E5E7EB] px-6 py-4">
               <div>
                 <p className="font-mono-nums text-base font-bold text-[#111318]">
-                  Pedido #{selectedOrder.orderNumber}
+                  Pedido {formatOrderCode(selectedOrder.orderNumber)}
                 </p>
                 <p className="text-xs text-[#6B7280]">
                   {formatMexicoDate(selectedOrder.createdAt)} · {formatMexicoTime(selectedOrder.createdAt)} (GMT-6)
@@ -417,13 +379,11 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
                   }
                   className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 text-xs font-semibold text-[#111318]"
                 >
-                  {['Pendiente', 'Procesando', 'Pagado', 'Enviado', 'Entregado', 'Completado', 'Cancelado'].map(
-                    (st) => (
-                      <option key={st} value={st}>
-                        {st}
-                      </option>
-                    )
-                  )}
+                  {ORDER_STATUSES.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -431,7 +391,7 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
             <div className="border-t border-[#E5E7EB] px-6 py-4">
               <a
                 href={`https://wa.me/${selectedOrder.customerPhone.replace(/\D/g, '')}?text=${encodeURIComponent(
-                  `Hola ${selectedOrder.customerName}, sobre tu pedido #${selectedOrder.orderNumber} en Reyna G por ${formatCurrency(selectedOrder.total, currency)}.`
+                  `Hola ${selectedOrder.customerName}, sobre tu pedido ${formatOrderCode(selectedOrder.orderNumber)} en Reyna G por ${formatCurrency(selectedOrder.total, currency)}.`
                 )}`}
                 target="_blank"
                 rel="noreferrer"

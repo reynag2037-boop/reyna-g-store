@@ -1,14 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   LayoutGrid,
-  BarChart3,
   ShoppingCart,
   Package,
-  Truck,
-  MessageSquare,
-  Users,
-  FileBarChart2,
-  HelpCircle,
   Settings,
   ExternalLink,
   LogOut,
@@ -28,15 +22,7 @@ import { onAuthStateChanged, signInWithEmailAndPassword, signOut, User } from 'f
 import { doc, getDoc } from 'firebase/firestore';
 import { auth, db, isFirebaseConfigured } from '../firebase';
 import { ADMIN_EMAIL, ADMIN_EMAILS, FIREBASE_CONFIG } from '../firebaseConfig';
-import { INITIAL_PRODUCTS } from '../data/products';
-import {
-  SEED_CATEGORIES,
-  SEED_CONVERSATIONS,
-  SEED_CUSTOMERS,
-  SEED_ORDERS_FALLBACK,
-  SEED_REPORTS,
-  SEED_SUPPLIERS,
-} from '../data/adminSeed';
+import { SEED_CATEGORIES } from '../data/adminSeed';
 import {
   deleteProductFromFirestore,
   saveProductToFirestore,
@@ -45,20 +31,9 @@ import {
   updateOrderStatusInFirestore,
 } from '../services/storeFirestore';
 import {
-  deleteCustomerFromFirestore,
-  deleteSupplierFromFirestore,
   persistAdminViewMode,
-  restoreEmptyDemoCollections,
   saveCategoryToFirestore,
-  saveConversationToFirestore,
-  saveCustomerToFirestore,
-  saveReportToFirestore,
-  saveSupplierToFirestore,
   subscribeToCategories,
-  subscribeToConversations,
-  subscribeToCustomers,
-  subscribeToReports,
-  subscribeToSuppliers,
 } from '../services/adminFirestore';
 import {
   AdminViewMode,
@@ -67,25 +42,12 @@ import {
   Product,
   StoreSettings,
 } from '../types/store';
-import {
-  AdminSection,
-  CategoryRecord,
-  ConversationRecord,
-  CustomerRecord,
-  ReportRecord,
-  SupplierRecord,
-} from '../types/admin';
-import { getStockStatus } from '../utils/adminFormat';
+import { AdminSection, CategoryRecord } from '../types/admin';
+import { getInitials, getStockStatus, isSafeImageSrc } from '../utils/adminFormat';
 import { AdminDashboardView } from './admin/AdminDashboardView';
-import { AdminAnalyticsView } from './admin/AdminAnalyticsView';
 import { AdminOrdersView } from './admin/AdminOrdersView';
 import { AdminProductsView } from './admin/AdminProductsView';
 import { ProductFormModal } from './admin/ProductFormModal';
-import { AdminSuppliersView } from './admin/AdminSuppliersView';
-import { AdminMessagesView } from './admin/AdminMessagesView';
-import { AdminCustomersView } from './admin/AdminCustomersView';
-import { AdminReportsView } from './admin/AdminReportsView';
-import { AdminHelpView } from './admin/AdminHelpView';
 import { AdminSettingsView } from './admin/AdminSettingsView';
 
 interface AdminPortalProps {
@@ -97,30 +59,18 @@ interface AdminPortalProps {
 
 const SECTION_META: Record<AdminSection, { title: string; label: string }> = {
   panel: { title: 'Panel', label: 'Panel' },
-  analitica: { title: 'Analítica', label: 'Analítica' },
   pedidos: { title: 'Pedidos', label: 'Pedidos' },
   productos: { title: 'Productos', label: 'Productos' },
-  proveedores: { title: 'Proveedores', label: 'Proveedores' },
-  mensajes: { title: 'Mensajes', label: 'Mensajes' },
-  clientes: { title: 'Clientes', label: 'Clientes' },
-  reportes: { title: 'Reportes', label: 'Reportes' },
-  ayuda: { title: 'Centro de ayuda', label: 'Centro de ayuda' },
   configuracion: { title: 'Configuración', label: 'Configuración' },
 };
 
 const MAIN_NAV: Array<{ id: AdminSection; label: string; icon: React.FC<{ className?: string }> }> = [
   { id: 'panel', label: 'Panel', icon: LayoutGrid },
-  { id: 'analitica', label: 'Analítica', icon: BarChart3 },
   { id: 'pedidos', label: 'Pedidos', icon: ShoppingCart },
   { id: 'productos', label: 'Productos', icon: Package },
-  { id: 'proveedores', label: 'Proveedores', icon: Truck },
-  { id: 'mensajes', label: 'Mensajes', icon: MessageSquare },
-  { id: 'clientes', label: 'Clientes', icon: Users },
-  { id: 'reportes', label: 'Reportes', icon: FileBarChart2 },
 ];
 
 const PREF_NAV: Array<{ id: AdminSection; label: string; icon: React.FC<{ className?: string }> }> = [
-  { id: 'ayuda', label: 'Centro de ayuda', icon: HelpCircle },
   { id: 'configuracion', label: 'Configuración', icon: Settings },
 ];
 
@@ -179,7 +129,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [supplierCrossFilter, setSupplierCrossFilter] = useState('');
 
   // Dual View Mode: [ 📱 Móvil | 💻 Computadora ] synced to Firestore (zero localStorage)
   const [viewMode, setViewMode] = useState<AdminViewMode>(() => {
@@ -195,13 +144,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     }
   }, [storeSettings.adminViewMode]);
 
-  // Firestore collections
+  // Firestore collections (real data only — empty orders stay [])
   const [orders, setOrders] = useState<OrderRecord[]>([]);
-  const [suppliers, setSuppliers] = useState<SupplierRecord[]>(SEED_SUPPLIERS);
   const [categories, setCategories] = useState<CategoryRecord[]>(SEED_CATEGORIES);
-  const [customers, setCustomers] = useState<CustomerRecord[]>(SEED_CUSTOMERS);
-  const [conversations, setConversations] = useState<ConversationRecord[]>(SEED_CONVERSATIONS);
-  const [reports, setReports] = useState<ReportRecord[]>(SEED_REPORTS);
 
   // Product modal
   const [productModalOpen, setProductModalOpen] = useState(false);
@@ -268,29 +213,21 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     };
   }, []);
 
-  // Subscribe to all Firestore admin collections once authenticated
+  // Subscribe to real Firestore orders and categories once authenticated
   useEffect(() => {
     if (!authReady || !currentUser) {
       setOrders([]);
       return;
     }
     const unsubOrders = subscribeToOrders(
-      (list) => setOrders(list.length > 0 ? list : SEED_ORDERS_FALLBACK),
-      () => setOrders(SEED_ORDERS_FALLBACK)
+      (list) => setOrders(list),
+      () => setOrders([])
     );
-    const unsubSuppliers = subscribeToSuppliers((list) => setSuppliers(list));
     const unsubCategories = subscribeToCategories((list) => setCategories(list));
-    const unsubCustomers = subscribeToCustomers((list) => setCustomers(list));
-    const unsubConversations = subscribeToConversations((list) => setConversations(list));
-    const unsubReports = subscribeToReports((list) => setReports(list));
 
     return () => {
       unsubOrders();
-      unsubSuppliers();
       unsubCategories();
-      unsubCustomers();
-      unsubConversations();
-      unsubReports();
     };
   }, [authReady, currentUser]);
 
@@ -307,15 +244,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     [orders]
   );
 
-  const unreadMessagesCount = useMemo(
-    () => conversations.reduce((s, c) => s + (c.unreadCount || 0), 0),
-    [conversations]
-  );
-
   const totalAlerts =
-    (storeSettings.notifyLowStock !== false ? lowStockProducts.length : 0) +
-    pendingOrdersCount +
-    (storeSettings.notifyCustomerMessages !== false ? unreadMessagesCount : 0);
+    (storeSettings.notifyLowStock !== false ? lowStockProducts.length : 0) + pendingOrdersCount;
 
   const handleToggleViewMode = async (mode: AdminViewMode) => {
     setViewMode(mode);
@@ -360,162 +290,95 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     }
   };
 
-  const handleDuplicateProduct = async (product: Product) => {
-    const copy: Product = {
-      ...product,
-      id: `rg-${Date.now()}`,
-      sku: `${product.sku}-C`,
-      name: `${product.name} (Copia)`,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    await handleSaveProduct(copy);
-  };
-
   const handleDeleteProduct = async (product: Product) => {
     try {
       await deleteProductFromFirestore(product.id);
-      showToast(`"${product.name}" eliminado.`);
+      showToast(`Producto "${product.name}" eliminado.`);
     } catch (err) {
       showToast(formatAdminError(err, 'No se pudo eliminar el producto.'), 'err');
     }
   };
 
+  const handleUpdateOrderStatus = async (orderId: string, status: OrderStatus) => {
+    try {
+      await updateOrderStatusInFirestore(orderId, status);
+      showToast(`Estado del pedido actualizado a "${status}".`);
+    } catch (err) {
+      showToast(formatAdminError(err, 'No se pudo actualizar el pedido.'), 'err');
+    }
+  };
+
   const handleCreateCategory = async (name: string): Promise<CategoryRecord> => {
-    const id = `cat-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString().slice(-3)}`;
-    const record: CategoryRecord = { id, name, subcategories: [] };
+    const slug = name
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const record: CategoryRecord = {
+      id: `cat-${slug || Date.now()}`,
+      name: name.trim(),
+      subcategories: [],
+    };
     await saveCategoryToFirestore(record);
-    showToast(`Categoría "${name}" creada.`);
+    setCategories((prev) => (prev.some((c) => c.id === record.id) ? prev : [...prev, record]));
+    showToast(`Categoría "${record.name}" creada.`);
     return record;
   };
 
-  const handleCreateSubcategory = async (categoryId: string, subName: string): Promise<void> => {
-    const cat = categories.find((c) => c.id === categoryId);
-    if (!cat) return;
-    if (cat.subcategories.includes(subName)) return;
-    await saveCategoryToFirestore({
-      ...cat,
-      subcategories: [...cat.subcategories, subName],
-    });
+  const handleCreateSubcategory = async (categoryId: string, subName: string) => {
+    const target = categories.find((c) => c.id === categoryId);
+    if (!target) return;
+    if (target.subcategories.includes(subName)) return;
+    const updated: CategoryRecord = {
+      ...target,
+      subcategories: [...target.subcategories, subName],
+    };
+    await saveCategoryToFirestore(updated);
+    setCategories((prev) => prev.map((c) => (c.id === categoryId ? updated : c)));
     showToast(`Subcategoría "${subName}" agregada.`);
   };
 
-  const handleSaveSupplier = async (supplier: SupplierRecord): Promise<SupplierRecord> => {
-    await saveSupplierToFirestore(supplier);
-    showToast(`Proveedor "${supplier.name}" guardado.`);
-    return supplier;
-  };
+  const adminDisplayName = storeSettings.adminName || 'Reyna G';
+  const adminDisplayRole = storeSettings.adminRole || 'Administradora';
+  const hasAdminPhoto = isSafeImageSrc(storeSettings.adminPhoto);
 
-  const handleDeleteSupplier = async (id: string) => {
-    await deleteSupplierFromFirestore(id);
-    showToast('Proveedor eliminado.');
-  };
-
-  const handleUpdateOrderStatus = async (orderId: string, status: OrderStatus) => {
-    if (orderId.startsWith('ord-demo-')) {
-      setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status } : o)));
-      showToast(`Estado actualizado a ${status}.`);
-      return;
-    }
-    try {
-      await updateOrderStatusInFirestore(orderId, status);
-      showToast(`Pedido actualizado a "${status}".`);
-    } catch (err) {
-      showToast(formatAdminError(err, 'Error actualizando pedido.'), 'err');
-    }
-  };
-
-  const handleSendMessage = async (conversationId: string, text: string) => {
-    const conv = conversations.find((c) => c.id === conversationId);
-    if (!conv) return;
-    const now = new Date().toISOString();
-    const updated: ConversationRecord = {
-      ...conv,
-      unreadCount: 0,
-      lastMessage: text,
-      lastMessageAt: now,
-      messages: [
-        ...conv.messages,
-        { id: `msg-${Date.now()}`, sender: 'agent', text, timestamp: now },
-      ],
-    };
-    setConversations((prev) => prev.map((c) => (c.id === conversationId ? updated : c)));
-    try {
-      await saveConversationToFirestore(updated);
-    } catch {
-      // Keep UI responsive
-    }
-  };
-
-  const handleMarkRead = async (conversationId: string) => {
-    const conv = conversations.find((c) => c.id === conversationId);
-    if (!conv) return;
-    const updated: ConversationRecord = { ...conv, unreadCount: 0 };
-    setConversations((prev) => prev.map((c) => (c.id === conversationId ? updated : c)));
-    try {
-      await saveConversationToFirestore(updated);
-    } catch {
-      // Non-blocking
-    }
-  };
-
-  const handleSaveCustomer = async (customer: CustomerRecord) => {
-    await saveCustomerToFirestore(customer);
-    showToast(`Cliente "${customer.name}" guardado.`);
-  };
-
-  const handleDeleteCustomer = async (id: string) => {
-    await deleteCustomerFromFirestore(id);
-    showToast('Cliente eliminado.');
-  };
-
-  const handleCreateReport = async (report: ReportRecord) => {
-    await saveReportToFirestore(report);
-    showToast(`Reporte "${report.name}" generado y descargado.`);
-  };
-
-  // --- Auth Loading Screen ---
+  // Loading auth screen
   if (!authReady) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F4F5F7] text-xs font-medium text-[#6B7280]">
-        Conectando con Firebase Authentication...
+      <div className="flex min-h-screen items-center justify-center bg-[#F4F5F7]">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#111318] border-t-transparent" />
       </div>
     );
   }
 
-  // --- Private Login View (Only reachable via /admin) ---
+  // Private Firebase Login Gate
   if (!currentUser) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F4F5F7] px-4 py-12">
-        <div className="w-full max-w-md overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-sm">
-          <div className="flex items-center justify-between bg-[#111318] px-6 py-5 text-white">
+      <div className="flex min-h-screen items-center justify-center bg-[#F4F5F7] px-4 py-10">
+        <div className="w-full max-w-md overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl">
+          <div className="bg-[#111318] px-7 py-8 text-white">
             <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-white font-display text-sm font-extrabold text-[#111318]">
+              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white font-display text-base font-extrabold text-[#111318]">
                 R
               </div>
               <div>
-                <p className="font-display text-base font-bold leading-tight">
-                  {storeSettings.storeName || 'Reyna G'}
-                </p>
+                <p className="font-display text-lg font-bold tracking-tight">Reyna G</p>
                 <p className="text-[11px] text-[#9CA3AF]">Panel de Administrador</p>
               </div>
             </div>
-            <Lock className="h-4 w-4 text-[#9CA3AF]" />
+            <div className="mt-5 flex items-center gap-2 text-xs text-[#D1D5DB]">
+              <Lock className="h-3.5 w-3.5 text-[#9CA3AF]" />
+              <span>Acceso privado protegido por Firebase Authentication</span>
+            </div>
           </div>
 
-          <form onSubmit={handleLogin} className="space-y-4 p-6">
-            <div>
-              <h1 className="font-display text-lg font-bold text-[#111318]">
-                Iniciar sesión
-              </h1>
-              <p className="mt-1 text-xs text-[#6B7280]">
-                Acceso exclusivo con tu cuenta de Firebase Authentication.
-              </p>
-            </div>
-
+          <form onSubmit={handleLogin} className="space-y-4 p-7">
             {!isFirebaseConfigured && (
               <div className="rounded-xl border border-[#FDE68A] bg-[#FEF3C7] p-3 text-xs text-[#92400E]">
-                Pega tu configuración de Firebase en <code className="font-mono font-bold">src/firebaseConfig.ts</code>.
+                Pega tu configuración de Firebase en{' '}
+                <code className="font-mono font-bold">src/firebaseConfig.ts</code> para activar el
+                inicio de sesión.
               </div>
             )}
 
@@ -605,7 +468,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         </button>
       </div>
 
-      {/* Main Nav */}
+      {/* Essential Menu Only */}
       <div className="flex-1 space-y-6 overflow-y-auto px-3 pb-4">
         <div>
           <p className="px-3 pb-2 text-[10px] font-semibold tracking-wider text-[#6B7280]">
@@ -620,21 +483,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => navigate(item.id)}
-                  className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-3 py-2.5 text-left text-[13px] font-medium transition-colors ${
+                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[13px] font-medium transition-colors ${
                     active
                       ? 'bg-[#22242A] text-white'
                       : 'text-[#9CA3AF] hover:bg-[#1B1E26] hover:text-white'
                   }`}
                 >
-                  <span className="flex items-center gap-3">
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span>{item.label}</span>
-                  </span>
-                  {item.id === 'mensajes' && unreadMessagesCount > 0 && (
-                    <span className="rounded-full bg-[#4F46E5] px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
-                      {unreadMessagesCount}
-                    </span>
-                  )}
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span>{item.label}</span>
                 </button>
               );
             })}
@@ -714,7 +570,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       <div className="flex min-w-0 flex-1 flex-col lg:pl-[240px]">
         {/* Crisp White Top Bar */}
         <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-[#E5E7EB] bg-white px-4 sm:px-6">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
@@ -736,14 +592,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 type="search"
                 value={globalSearch}
                 onChange={(e) => setGlobalSearch(e.target.value)}
-                placeholder="Buscar producto, SKU, pedido o proveedor..."
+                placeholder="Buscar producto, SKU o pedido..."
                 className="h-9 w-full rounded-xl border border-transparent bg-[#F4F5F7] pl-10 pr-4 text-xs text-[#111318] placeholder:text-[#9CA3AF] focus:border-[#E5E7EB] focus:bg-white focus:outline-none"
               />
             </div>
           </div>
 
           {/* Right Controls: View Mode Toggle + Notifications + Profile */}
-          <div className="flex items-center gap-2 shrink-0 sm:gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             {/* Dual View Mode Switch (Saved in Firestore, ZERO localStorage) */}
             <div
               className="inline-flex items-center rounded-xl border border-[#E5E7EB] bg-[#F4F5F7] p-0.5"
@@ -799,7 +655,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
               {notifOpen && (
                 <div className="absolute right-0 mt-2 w-80 rounded-2xl border border-[#E5E7EB] bg-white p-4 shadow-xl">
-                  <div className="flex items-center justify-between pb-2.5 border-b border-[#F3F4F6]">
+                  <div className="flex items-center justify-between border-b border-[#F3F4F6] pb-2.5">
                     <p className="font-display text-xs font-bold text-[#111318]">
                       Notificaciones ({totalAlerts})
                     </p>
@@ -812,7 +668,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     </button>
                   </div>
                   <div className="mt-2.5 space-y-2 text-xs">
-                    {lowStockProducts.length > 0 && (
+                    {storeSettings.notifyLowStock !== false && lowStockProducts.length > 0 && (
                       <button
                         type="button"
                         onClick={() => {
@@ -836,18 +692,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         <strong>{pendingOrdersCount}</strong> pedido(s) pendiente(s) por atender
                       </button>
                     )}
-                    {unreadMessagesCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNotifOpen(false);
-                          navigate('mensajes');
-                        }}
-                        className="w-full rounded-xl bg-[#F4F5F7] p-2.5 text-left text-[#111318]"
-                      >
-                        <strong>{unreadMessagesCount}</strong> mensaje(s) sin leer
-                      </button>
-                    )}
                     {totalAlerts === 0 && (
                       <p className="py-4 text-center text-[#6B7280]">Todo al día.</p>
                     )}
@@ -866,24 +710,29 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 }}
                 className="flex items-center gap-2 rounded-xl py-1 pl-1 pr-2 hover:bg-[#F4F5F7]"
               >
-                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#111318] text-[11px] font-bold text-white">
-                  RG
-                </div>
+                {hasAdminPhoto ? (
+                  <img
+                    src={storeSettings.adminPhoto}
+                    alt={adminDisplayName}
+                    referrerPolicy="no-referrer"
+                    className="h-8 w-8 rounded-full border border-[#E5E7EB] object-cover"
+                  />
+                ) : (
+                  <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#111318] text-[11px] font-bold text-white">
+                    {getInitials(adminDisplayName)}
+                  </div>
+                )}
                 <div className="hidden text-left leading-tight md:block">
-                  <p className="text-xs font-bold text-[#111318]">
-                    {storeSettings.adminName || 'Reyna G'}
-                  </p>
-                  <p className="text-[10px] text-[#6B7280]">
-                    {storeSettings.adminRole || 'Administradora'}
-                  </p>
+                  <p className="text-xs font-bold text-[#111318]">{adminDisplayName}</p>
+                  <p className="text-[10px] text-[#6B7280]">{adminDisplayRole}</p>
                 </div>
                 <ChevronDown className="hidden h-3.5 w-3.5 text-[#6B7280] md:block" />
               </button>
 
               {profileOpen && (
-                <div className="absolute right-0 mt-2 w-52 rounded-2xl border border-[#E5E7EB] bg-white p-2 shadow-xl text-xs">
+                <div className="absolute right-0 mt-2 w-52 rounded-2xl border border-[#E5E7EB] bg-white p-2 text-xs shadow-xl">
                   <div className="border-b border-[#F3F4F6] px-3 py-2">
-                    <p className="font-bold text-[#111318]">{storeSettings.adminName || 'Reyna G'}</p>
+                    <p className="font-bold text-[#111318]">{adminDisplayName}</p>
                     <p className="truncate text-[11px] text-[#6B7280]">{currentUser.email}</p>
                   </div>
                   <button
@@ -927,7 +776,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               type="search"
               value={globalSearch}
               onChange={(e) => setGlobalSearch(e.target.value)}
-              placeholder="Buscar producto, SKU, pedido o proveedor..."
+              placeholder="Buscar producto, SKU o pedido..."
               className="h-9 w-full rounded-xl bg-[#F4F5F7] pl-9 pr-3 text-xs focus:outline-none"
             />
           </div>
@@ -941,8 +790,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 Publica las reglas actualizadas de Firestore en "{FIREBASE_CONFIG.projectId}"
               </p>
               <p className="mt-1">
-                Para guardar proveedores, categorías, clientes, mensajes y reportes en la nube, copia{' '}
-                <code className="font-mono font-bold">firestore.rules</code> en{' '}
+                Copia <code className="font-mono font-bold">firestore.rules</code> en{' '}
                 <a
                   href={`https://console.firebase.google.com/project/${FIREBASE_CONFIG.projectId}/firestore/rules`}
                   target="_blank"
@@ -967,10 +815,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             />
           )}
 
-          {activeSection === 'analitica' && (
-            <AdminAnalyticsView products={products} orders={orders} currency={currency} />
-          )}
-
           {activeSection === 'pedidos' && (
             <AdminOrdersView
               orders={orders}
@@ -985,13 +829,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             <AdminProductsView
               products={products}
               categories={categories}
-              suppliers={suppliers}
               currency={currency}
               lowStockThreshold={lowStockThreshold}
               viewMode={viewMode}
               globalSearch={globalSearch}
-              initialSupplierFilter={supplierCrossFilter}
-              onClearSupplierFilter={() => setSupplierCrossFilter('')}
               onOpenCreate={() => {
                 setEditingProduct(null);
                 setProductModalOpen(true);
@@ -1001,65 +842,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 setProductModalOpen(true);
               }}
               onQuickSave={handleSaveProduct}
-              onDuplicate={handleDuplicateProduct}
               onDelete={handleDeleteProduct}
-            />
-          )}
-
-          {activeSection === 'proveedores' && (
-            <AdminSuppliersView
-              suppliers={suppliers}
-              products={products}
-              globalSearch={globalSearch}
-              onSaveSupplier={async (sup) => {
-                await handleSaveSupplier(sup);
-              }}
-              onDeleteSupplier={handleDeleteSupplier}
-              onViewSupplierProducts={(supplierId) => {
-                setSupplierCrossFilter(supplierId);
-                navigate('productos');
-              }}
-            />
-          )}
-
-          {activeSection === 'mensajes' && (
-            <AdminMessagesView
-              conversations={conversations}
-              currency={currency}
-              viewMode={viewMode}
-              onSendMessage={handleSendMessage}
-              onMarkRead={handleMarkRead}
-              onGoToCustomer={() => navigate('clientes')}
-            />
-          )}
-
-          {activeSection === 'clientes' && (
-            <AdminCustomersView
-              customers={customers}
-              currency={currency}
-              viewMode={viewMode}
-              globalSearch={globalSearch}
-              onSaveCustomer={handleSaveCustomer}
-              onDeleteCustomer={handleDeleteCustomer}
-            />
-          )}
-
-          {activeSection === 'reportes' && (
-            <AdminReportsView
-              reports={reports}
-              products={products}
-              orders={orders}
-              currency={currency}
-              lowStockThreshold={lowStockThreshold}
-              viewMode={viewMode}
-              onCreateReport={handleCreateReport}
-            />
-          )}
-
-          {activeSection === 'ayuda' && (
-            <AdminHelpView
-              whatsappNumber={storeSettings.whatsappNumber}
-              adminEmail={storeSettings.adminEmail || ADMIN_EMAIL}
             />
           )}
 
@@ -1070,7 +853,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               onSaveSettings={async (next) => {
                 await saveStoreSettingsToFirestore({ ...next, adminViewMode: viewMode });
               }}
-              onRestoreDemoIfEmpty={() => restoreEmptyDemoCollections(INITIAL_PRODUCTS)}
             />
           )}
         </main>
@@ -1081,7 +863,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         open={productModalOpen}
         editingProduct={editingProduct}
         categories={categories}
-        suppliers={suppliers}
         currency={currency}
         lowStockThreshold={lowStockThreshold}
         storeName={storeSettings.storeName || 'REYNA G'}
@@ -1089,22 +870,25 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         onSaveProduct={handleSaveProduct}
         onCreateCategory={handleCreateCategory}
         onCreateSubcategory={handleCreateSubcategory}
-        onCreateSupplier={handleSaveSupplier}
       />
 
-      {/* Toast Notification */}
+      {/* Toast Feedback */}
       {toast && (
-        <div
-          className={`fixed bottom-5 right-5 z-[80] flex items-center gap-2 rounded-xl px-4 py-3 text-xs font-semibold text-white shadow-lg ${
-            toast.type === 'err' ? 'bg-[#B91C1C]' : 'bg-[#111318]'
-          }`}
-        >
-          {toast.type === 'err' ? (
-            <AlertCircle className="h-4 w-4 shrink-0" />
-          ) : (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#34D399]" />
-          )}
-          <span>{toast.text}</span>
+        <div className="fixed bottom-5 right-5 z-[80] max-w-sm">
+          <div
+            className={`flex items-center gap-2 rounded-2xl border px-4 py-3 text-xs font-semibold shadow-xl ${
+              toast.type === 'ok'
+                ? 'border-[#A7F3D0] bg-[#111318] text-white'
+                : 'border-[#FECACA] bg-[#FEE2E2] text-[#B91C1C]'
+            }`}
+          >
+            {toast.type === 'ok' ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-[#34D399]" />
+            ) : (
+              <AlertCircle className="h-4 w-4 shrink-0" />
+            )}
+            <span>{toast.text}</span>
+          </div>
         </div>
       )}
     </div>

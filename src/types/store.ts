@@ -37,6 +37,7 @@ export interface Product {
   supplierId?: string;
   supplierName?: string;
   supplierUrl?: string;
+  supplierPhone?: string;
   tagColor?: string;
   status?: string;
   rating: number;
@@ -87,6 +88,7 @@ export interface StoreSettings {
   adminRole?: string;
   adminEmail?: string;
   adminPhone?: string;
+  adminPhoto?: string;
   language?: string;
   currency?: CurrencyCode;
   timezone?: string;

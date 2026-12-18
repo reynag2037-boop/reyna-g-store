@@ -9,20 +9,16 @@ import {
   Save,
   Eye,
   Edit3,
-  Copy,
   Trash2,
   X,
-  Download,
 } from 'lucide-react';
 import { AdminViewMode, CurrencyCode, Product } from '../../types/store';
-import { CategoryRecord, SupplierRecord } from '../../types/admin';
+import { CategoryRecord } from '../../types/admin';
 import {
-  downloadCsvFile,
   formatCompactCurrency,
   formatCurrency,
   formatMexicoDate,
   getEstimatedCost,
-  getEstimatedSold,
   getStockStatus,
   isSafeHttpUrl,
 } from '../../utils/adminFormat';
@@ -31,58 +27,41 @@ import { ConfirmDialog, KpiCard, PaginationBar, ProductThumb, StatusBadge } from
 interface AdminProductsViewProps {
   products: Product[];
   categories: CategoryRecord[];
-  suppliers: SupplierRecord[];
   currency: CurrencyCode;
   lowStockThreshold: number;
   viewMode: AdminViewMode;
   globalSearch: string;
-  initialSupplierFilter?: string;
-  onClearSupplierFilter: () => void;
   onOpenCreate: () => void;
   onOpenEdit: (product: Product) => void;
   onQuickSave: (product: Product) => Promise<void>;
-  onDuplicate: (product: Product) => Promise<void>;
   onDelete: (product: Product) => Promise<void>;
 }
 
-type ProductTab = 'Todos' | 'En stock' | 'Stock bajo' | 'Agotados';
+type StatusFilter = 'Todos' | 'En stock' | 'Stock bajo' | 'Agotado';
 
 export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
   products,
   categories,
-  suppliers,
   currency,
   lowStockThreshold,
   viewMode,
   globalSearch,
-  initialSupplierFilter = '',
-  onClearSupplierFilter,
   onOpenCreate,
   onOpenEdit,
   onQuickSave,
-  onDuplicate,
   onDelete,
 }) => {
   const [catFilter, setCatFilter] = useState('Todas');
-  const [subFilter, setSubFilter] = useState('Todas');
-  const [supFilter, setSupFilter] = useState(initialSupplierFilter || 'Todos');
-  const [statusTab, setStatusTab] = useState<ProductTab>('Todos');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('Todos');
   const [page, setPage] = useState(1);
   const [quickEdits, setQuickEdits] = useState<
-    Record<string, { price: number; costPrice: number; stock: number }>
+    Record<string, { price: number; stock: number }>
   >({});
   const [savedId, setSavedId] = useState<string | null>(null);
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Product | null>(null);
 
-  React.useEffect(() => {
-    if (initialSupplierFilter) {
-      setSupFilter(initialSupplierFilter);
-      setPage(1);
-    }
-  }, [initialSupplierFilter]);
-
-  const pageSize = 8;
+  const pageSize = 10;
 
   const allCategoryNames = useMemo(() => {
     const set = new Set<string>(categories.map((c) => c.name));
@@ -91,20 +70,6 @@ export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
     });
     return Array.from(set);
   }, [categories, products]);
-
-  const availableSubcategories = useMemo(() => {
-    const set = new Set<string>();
-    const catRecord = categories.find((c) => c.name === catFilter);
-    if (catRecord) {
-      catRecord.subcategories.forEach((s) => set.add(s));
-    }
-    products.forEach((p) => {
-      if ((catFilter === 'Todas' || p.category === catFilter) && p.subcategory) {
-        set.add(p.subcategory);
-      }
-    });
-    return Array.from(set);
-  }, [categories, products, catFilter]);
 
   const counts = useMemo(() => {
     let inStock = 0;
@@ -123,32 +88,25 @@ export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
     const q = globalSearch.trim().toLowerCase();
     return products.filter((p) => {
       const st = getStockStatus(p, lowStockThreshold);
-      if (statusTab === 'En stock' && st !== 'En stock') return false;
-      if (statusTab === 'Stock bajo' && st !== 'Stock bajo') return false;
-      if (statusTab === 'Agotados' && st !== 'Agotado') return false;
+      if (statusFilter !== 'Todos' && st !== statusFilter) return false;
       if (catFilter !== 'Todas' && p.category !== catFilter) return false;
-      if (subFilter !== 'Todas' && p.subcategory !== subFilter) return false;
-      if (supFilter !== 'Todos' && p.supplierId !== supFilter && p.supplierName !== supFilter) {
-        return false;
-      }
       if (q) {
-        const hay = `${p.name} ${p.sku} ${p.category} ${p.subcategory} ${p.supplierName || ''} ${p.description || ''}`.toLowerCase();
+        const hay = `${p.name} ${p.sku} ${p.category} ${p.subcategory} ${p.description || ''} ${p.supplierName || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [products, statusTab, catFilter, subFilter, supFilter, globalSearch, lowStockThreshold]);
+  }, [products, statusFilter, catFilter, globalSearch, lowStockThreshold]);
 
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
 
   const getRowDraft = (p: Product) =>
     quickEdits[p.id] ?? {
       price: p.price,
-      costPrice: getEstimatedCost(p),
       stock: p.stock,
     };
 
-  const updateRowDraft = (p: Product, field: 'price' | 'costPrice' | 'stock', value: number) => {
+  const updateRowDraft = (p: Product, field: 'price' | 'stock', value: number) => {
     const curr = getRowDraft(p);
     setQuickEdits((prev) => ({
       ...prev,
@@ -159,7 +117,6 @@ export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
   const handleSaveRow = async (p: Product) => {
     const draft = getRowDraft(p);
     const nextPrice = Math.max(0, Number(draft.price) || 0);
-    const nextCost = Math.max(0, Number(draft.costPrice) || 0);
     const nextStock = Math.max(0, Math.round(Number(draft.stock) || 0));
     const oldPrice = Math.max(nextPrice, p.oldPrice || nextPrice);
     const discount = oldPrice > nextPrice ? Math.round(((oldPrice - nextPrice) / oldPrice) * 100) : 0;
@@ -169,7 +126,6 @@ export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
       price: nextPrice,
       oldPrice,
       discount,
-      costPrice: nextCost,
       stock: nextStock,
       inStock: nextStock > 0,
     });
@@ -182,30 +138,6 @@ export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
     setTimeout(() => setSavedId((curr) => (curr === p.id ? null : curr)), 1600);
   };
 
-  const handleExportCsv = () => {
-    downloadCsvFile(
-      'reyna-g-catalogo-inventario.csv',
-      ['SKU', 'Nombre', 'Descripción', 'Categoría', 'Subcategoría', 'Proveedor', 'Precio Venta', 'Costo', 'Precio Anterior', 'Stock', 'Estado', 'Fecha'],
-      filtered.map((p) => [
-        p.sku,
-        p.name,
-        p.description,
-        p.category,
-        p.subcategory,
-        p.supplierName || '',
-        p.price,
-        getEstimatedCost(p),
-        p.oldPrice,
-        p.stock,
-        getStockStatus(p, lowStockThreshold),
-        formatMexicoDate(p.updatedAt || p.createdAt),
-      ])
-    );
-  };
-
-  const findSupplier = (p: Product) =>
-    suppliers.find((s) => s.id === p.supplierId || (p.supplierName && s.name === p.supplierName));
-
   return (
     <div className="space-y-6">
       {/* Top Filters Toolbar */}
@@ -215,7 +147,6 @@ export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
             value={catFilter}
             onChange={(e) => {
               setCatFilter(e.target.value);
-              setSubFilter('Todas');
               setPage(1);
             }}
             className="h-10 rounded-xl border border-[#E5E7EB] bg-white px-3 text-xs font-semibold text-[#111318] focus:outline-none"
@@ -229,101 +160,51 @@ export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
           </select>
 
           <select
-            value={subFilter}
+            value={statusFilter}
             onChange={(e) => {
-              setSubFilter(e.target.value);
+              setStatusFilter(e.target.value as StatusFilter);
               setPage(1);
             }}
             className="h-10 rounded-xl border border-[#E5E7EB] bg-white px-3 text-xs font-semibold text-[#111318] focus:outline-none"
           >
-            <option value="Todas">Subcategoría: Todas</option>
-            {availableSubcategories.map((sub) => (
-              <option key={sub} value={sub}>
-                {sub}
-              </option>
-            ))}
+            <option value="Todos">Estado: Todos</option>
+            <option value="En stock">En stock</option>
+            <option value="Stock bajo">Stock bajo</option>
+            <option value="Agotado">Agotado</option>
           </select>
-
-          <select
-            value={supFilter}
-            onChange={(e) => {
-              setSupFilter(e.target.value);
-              if (e.target.value === 'Todos') onClearSupplierFilter();
-              setPage(1);
-            }}
-            className="h-10 rounded-xl border border-[#E5E7EB] bg-white px-3 text-xs font-semibold text-[#111318] focus:outline-none"
-          >
-            <option value="Todos">Proveedor: Todos</option>
-            {suppliers.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-
-          {supFilter !== 'Todos' && (
-            <button
-              type="button"
-              onClick={() => {
-                setSupFilter('Todos');
-                onClearSupplierFilter();
-              }}
-              className="rounded-xl border border-[#E5E7EB] bg-white px-2.5 py-2 text-[11px] font-semibold text-[#6B7280] hover:text-[#111318]"
-            >
-              Limpiar proveedor
-            </button>
-          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#E5E7EB] bg-white px-3.5 text-xs font-semibold text-[#111318] hover:bg-[#F9FAFB] whitespace-nowrap"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Exportar CSV
-          </button>
-          <button
-            type="button"
-            onClick={onOpenCreate}
-            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#111318] px-4 text-xs font-semibold text-white hover:bg-[#22242A] whitespace-nowrap"
-          >
-            <Plus className="h-4 w-4" />
-            Agregar producto
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onOpenCreate}
+          className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#111318] px-4 text-xs font-semibold text-white hover:bg-[#22242A] whitespace-nowrap"
+        >
+          <Plus className="h-4 w-4" />
+          Agregar producto
+        </button>
       </div>
 
-      {/* 4 KPIs */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {/* 4 KPIs (Real counts) */}
+      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
         <KpiCard
           icon={<Package className="h-4 w-4" />}
           label="Total de productos"
           value={counts.total.toLocaleString('es-MX')}
-          delta="+12.50%"
-          trend="up"
         />
         <KpiCard
           icon={<CheckCircle2 className="h-4 w-4" />}
           label="En stock"
           value={counts.inStock.toLocaleString('es-MX')}
-          delta="+8.20%"
-          trend="up"
         />
         <KpiCard
           icon={<AlertTriangle className="h-4 w-4" />}
           label="Stock bajo"
           value={counts.low.toLocaleString('es-MX')}
-          delta={counts.low > 0 ? `${counts.low} alerta(s)` : 'Óptimo'}
-          trend={counts.low > 0 ? 'warn' : 'up'}
         />
         <KpiCard
           icon={<XCircle className="h-4 w-4" />}
           label="Agotados"
           value={counts.out.toLocaleString('es-MX')}
-          delta={counts.out > 0 ? `-${counts.out} pzs` : '0'}
-          trend={counts.out > 0 ? 'down' : 'up'}
         />
       </div>
 
@@ -333,51 +214,30 @@ export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
           <h2 className="font-display text-base font-bold text-[#111318]">
             Catálogo de productos
           </h2>
-          <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[#F4F5F7] p-1">
-            {(['Todos', 'En stock', 'Stock bajo', 'Agotados'] as ProductTab[]).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => {
-                  setStatusTab(t);
-                  setPage(1);
-                }}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
-                  statusTab === t
-                    ? 'bg-white text-[#111318] shadow-sm'
-                    : 'text-[#6B7280] hover:text-[#111318]'
-                }`}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
+          <span className="text-xs text-[#6B7280] tabular-nums">
+            {filtered.length} producto{filtered.length === 1 ? '' : 's'}
+          </span>
         </div>
 
         {paged.length === 0 ? (
           <div className="border-t border-[#F3F4F6] px-6 py-14 text-center">
             <p className="font-display text-sm font-bold text-[#111318]">
-              No se encontraron productos con estos filtros
+              No se encontraron productos
             </p>
             <p className="mt-1 text-xs text-[#6B7280]">
-              Prueba limpiar la búsqueda o agrega un nuevo producto al catálogo.
+              Prueba limpiar los filtros o agrega un producto nuevo.
             </p>
           </div>
         ) : viewMode === 'mobile' ? (
-          /* Mobile Mode: Big Touch-Friendly Cards */
+          /* MODO MÓVIL: Tarjetas con Foto, Nombre, Precio, Stock y Editar */
           <div className="grid grid-cols-1 gap-3 border-t border-[#F3F4F6] p-4 sm:grid-cols-2">
             {paged.map((p) => {
               const draft = getRowDraft(p);
+              const isDirty = Boolean(quickEdits[p.id]);
               const status = getStockStatus(
                 { stock: draft.stock, minStock: p.minStock, inStock: draft.stock > 0 },
                 lowStockThreshold
               );
-              const sup = findSupplier(p);
-              const link = isSafeHttpUrl(p.supplierUrl)
-                ? p.supplierUrl
-                : isSafeHttpUrl(sup?.catalogUrl)
-                ? sup?.catalogUrl
-                : '';
 
               return (
                 <div
@@ -393,47 +253,22 @@ export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
                     <div className="min-w-0 flex-1">
                       <p className="line-clamp-2 text-sm font-bold text-[#111318]">{p.name}</p>
                       <p className="mt-0.5 font-mono-nums text-[11px] text-[#6B7280]">
-                        {p.sku} · {p.category} → {p.subcategory || 'General'}
+                        {p.sku} · {p.category}
                       </p>
                     </div>
                     <StatusBadge status={status} />
                   </div>
 
-                  {p.supplierName && (
-                    <div className="flex items-center justify-between text-xs text-[#6B7280]">
-                      <span>Proveedor: {p.supplierName}</span>
-                      {link && (
-                        <a
-                          href={link}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 font-semibold text-[#1D4ED8]"
-                        >
-                          Link <ExternalLink className="h-3 w-3" />
-                        </a>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 gap-2.5">
                     <label className="text-[11px] font-medium text-[#6B7280]">
-                      Precio
+                      Precio ({currency})
                       <input
                         type="number"
                         min={0}
+                        step="0.01"
                         value={draft.price}
                         onChange={(e) => updateRowDraft(p, 'price', Number(e.target.value))}
-                        className="mt-1 h-9 w-full rounded-lg border border-[#E5E7EB] px-2 font-mono-nums text-xs font-bold text-[#111318]"
-                      />
-                    </label>
-                    <label className="text-[11px] font-medium text-[#6B7280]">
-                      Costo
-                      <input
-                        type="number"
-                        min={0}
-                        value={draft.costPrice}
-                        onChange={(e) => updateRowDraft(p, 'costPrice', Number(e.target.value))}
-                        className="mt-1 h-9 w-full rounded-lg border border-[#E5E7EB] px-2 font-mono-nums text-xs text-[#374151]"
+                        className="mt-1 h-9 w-full rounded-lg border border-[#E5E7EB] px-2.5 font-mono-nums text-xs font-bold text-[#111318] focus:border-[#111318] focus:outline-none"
                       />
                     </label>
                     <label className="text-[11px] font-medium text-[#6B7280]">
@@ -443,74 +278,55 @@ export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
                         min={0}
                         value={draft.stock}
                         onChange={(e) => updateRowDraft(p, 'stock', Number(e.target.value))}
-                        className="mt-1 h-9 w-full rounded-lg border border-[#E5E7EB] px-2 font-mono-nums text-xs font-semibold text-[#111318]"
+                        className="mt-1 h-9 w-full rounded-lg border border-[#E5E7EB] px-2.5 font-mono-nums text-xs font-semibold text-[#111318] focus:border-[#111318] focus:outline-none"
                       />
                     </label>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#F3F4F6] pt-3">
-                    <span className="text-[11px] text-[#9CA3AF]">
-                      Ant. {formatCompactCurrency(p.oldPrice, currency)} ·{' '}
-                      {formatMexicoDate(p.updatedAt || p.createdAt)}
-                    </span>
-                    <div className="flex items-center gap-1.5">
+                  <div className="flex items-center justify-end gap-2 border-t border-[#F3F4F6] pt-3">
+                    {isDirty || savedId === p.id ? (
                       <button
                         type="button"
                         onClick={() => handleSaveRow(p)}
-                        className={`inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold ${
+                        className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold ${
                           savedId === p.id
                             ? 'bg-[#0F7A4A] text-white'
                             : 'bg-[#111318] text-white'
                         }`}
                       >
-                        <Save className="h-3 w-3" />
-                        {savedId === p.id ? 'Listo' : 'Guardar'}
+                        <Save className="h-3.5 w-3.5" />
+                        {savedId === p.id ? 'Guardado' : 'Guardar'}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setDetailProduct(p)}
-                        aria-label="Ver detalle"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E7EB] text-[#374151]"
-                      >
-                        <Eye className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onOpenEdit(p)}
-                        aria-label="Editar"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E7EB] text-[#374151]"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPendingDelete(p)}
-                        aria-label="Eliminar"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#FECACA] text-[#B91C1C]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => onOpenEdit(p)}
+                      className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#E5E7EB] bg-white px-3 text-xs font-semibold text-[#111318] hover:bg-[#F4F5F7]"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      Editar
+                    </button>
                   </div>
                 </div>
               );
             })}
           </div>
         ) : (
-          /* Desktop Mode: Full Complete Table with Horizontal Scroll */
+          /* MODO COMPUTADORA: Foto, SKU, Nombre, Descripción, Precio, Precio Ant., Cat., Stock, Fecha, Estatus, Acciones */
           <div className="overflow-x-auto border-t border-[#F3F4F6]">
-            <table className="w-full min-w-[1180px] text-left text-xs">
+            <table className="w-full min-w-[1280px] text-left text-xs">
               <thead className="bg-[#F9FAFB] font-semibold text-[#6B7280]">
                 <tr>
-                  <th className="px-4 py-3">Producto / SKU</th>
-                  <th className="px-3 py-3">Categoría → Subcat.</th>
-                  <th className="px-3 py-3">Proveedor</th>
-                  <th className="px-3 py-3">Precio venta</th>
-                  <th className="px-3 py-3">Costo compra</th>
-                  <th className="px-3 py-3">Precio ant.</th>
+                  <th className="px-4 py-3">Foto</th>
+                  <th className="px-3 py-3">SKU</th>
+                  <th className="px-3 py-3">Nombre</th>
+                  <th className="px-3 py-3">Descripción</th>
+                  <th className="px-3 py-3">Precio</th>
+                  <th className="px-3 py-3">Precio Ant.</th>
+                  <th className="px-3 py-3">Cat.</th>
                   <th className="px-3 py-3">Stock</th>
                   <th className="px-3 py-3">Fecha</th>
-                  <th className="px-3 py-3">Estado</th>
+                  <th className="px-3 py-3">Estatus</th>
                   <th className="px-4 py-3 text-right">Acciones</th>
                 </tr>
               </thead>
@@ -522,74 +338,45 @@ export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
                     { stock: draft.stock, minStock: p.minStock, inStock: draft.stock > 0 },
                     lowStockThreshold
                   );
-                  const sup = findSupplier(p);
-                  const link = isSafeHttpUrl(p.supplierUrl)
-                    ? p.supplierUrl
-                    : isSafeHttpUrl(sup?.catalogUrl)
-                    ? sup?.catalogUrl
-                    : '';
 
                   return (
                     <tr key={p.id} className="hover:bg-[#F9FAFB]">
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-3">
-                          <ProductThumb
-                            image={p.images?.[0]}
-                            name={p.name}
-                            tagColor={p.tagColor || p.colors?.[0]?.hex}
-                            size="sm"
-                          />
-                          <div className="min-w-0">
-                            <p className="max-w-[210px] truncate font-semibold text-[#111318]">
-                              {p.name}
-                            </p>
-                            <p className="font-mono-nums text-[11px] text-[#9CA3AF]">{p.sku}</p>
-                          </div>
-                        </div>
+                        <ProductThumb
+                          image={p.images?.[0]}
+                          name={p.name}
+                          tagColor={p.tagColor || p.colors?.[0]?.hex}
+                          size="sm"
+                        />
                       </td>
-                      <td className="px-3 py-3 whitespace-nowrap text-[#374151]">
-                        <span className="font-medium">{p.category}</span>
-                        <span className="mx-1 text-[#9CA3AF]">→</span>
-                        <span className="text-[#6B7280]">{p.subcategory || 'General'}</span>
+                      <td className="px-3 py-3 font-mono-nums text-[11px] font-medium text-[#6B7280] whitespace-nowrap">
+                        {p.sku}
                       </td>
                       <td className="px-3 py-3">
-                        <div className="flex items-center gap-1.5 whitespace-nowrap">
-                          <span className="max-w-[130px] truncate text-[#374151]">
-                            {p.supplierName || sup?.name || '—'}
-                          </span>
-                          {link && (
-                            <a
-                              href={link}
-                              target="_blank"
-                              rel="noreferrer"
-                              title="Abrir link del proveedor"
-                              className="text-[#1D4ED8] hover:text-blue-800"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" />
-                            </a>
-                          )}
-                        </div>
+                        <p className="max-w-[180px] truncate font-semibold text-[#111318]">
+                          {p.name}
+                        </p>
+                      </td>
+                      <td className="px-3 py-3">
+                        <p className="max-w-[210px] truncate text-[#6B7280]">
+                          {p.description || '—'}
+                        </p>
                       </td>
                       <td className="px-3 py-3">
                         <input
                           type="number"
                           min={0}
+                          step="0.01"
                           value={draft.price}
                           onChange={(e) => updateRowDraft(p, 'price', Number(e.target.value))}
                           className="h-8 w-24 rounded-lg border border-[#E5E7EB] bg-white px-2 font-mono-nums text-xs font-bold text-[#111318] focus:border-[#111318] focus:outline-none"
                         />
                       </td>
-                      <td className="px-3 py-3">
-                        <input
-                          type="number"
-                          min={0}
-                          value={draft.costPrice}
-                          onChange={(e) => updateRowDraft(p, 'costPrice', Number(e.target.value))}
-                          className="h-8 w-24 rounded-lg border border-[#E5E7EB] bg-white px-2 font-mono-nums text-xs text-[#6B7280] focus:border-[#111318] focus:outline-none"
-                        />
-                      </td>
                       <td className="px-3 py-3 font-mono-nums text-[#9CA3AF] line-through whitespace-nowrap">
                         {formatCompactCurrency(p.oldPrice, currency)}
+                      </td>
+                      <td className="px-3 py-3 whitespace-nowrap text-[#374151]">
+                        <span className="font-medium">{p.category}</span>
                       </td>
                       <td className="px-3 py-3">
                         <input
@@ -611,7 +398,7 @@ export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
                           <button
                             type="button"
                             onClick={() => handleSaveRow(p)}
-                            title="Guardar rápido en fila"
+                            title="Guardar rápido precio y stock"
                             className={`inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold ${
                               savedId === p.id
                                 ? 'bg-[#0F7A4A] text-white'
@@ -634,23 +421,15 @@ export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onOpenEdit(p)}
-                            title="Editar completo"
+                            title="Editar producto"
                             className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E7EB] text-[#374151] hover:bg-[#F4F5F7]"
                           >
                             <Edit3 className="h-3.5 w-3.5" />
                           </button>
                           <button
                             type="button"
-                            onClick={() => onDuplicate(p)}
-                            title="Duplicar"
-                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E7EB] text-[#374151] hover:bg-[#F4F5F7]"
-                          >
-                            <Copy className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
                             onClick={() => setPendingDelete(p)}
-                            title="Eliminar"
+                            title="Eliminar producto"
                             className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E7EB] text-[#6B7280] hover:border-[#FECACA] hover:text-[#B91C1C]"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -725,28 +504,32 @@ export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
                   </p>
                 </div>
                 <div>
-                  <span className="text-[#6B7280]">Ganancia neta</span>
+                  <span className="text-[#6B7280]">Ganancia por pieza</span>
                   <p className="mt-0.5 font-bold text-[#0F7A4A]">
                     {formatCurrency(detailProduct.price - getEstimatedCost(detailProduct), currency)}
                   </p>
                 </div>
                 <div>
-                  <span className="text-[#6B7280]">Stock / Vendidos</span>
-                  <p className="mt-0.5 font-bold text-[#111318]">
-                    {detailProduct.stock} pzs / {getEstimatedSold(detailProduct)}
-                  </p>
+                  <span className="text-[#6B7280]">Stock actual</span>
+                  <p className="mt-0.5 font-bold text-[#111318]">{detailProduct.stock} pzs</p>
                 </div>
               </div>
 
               <div className="space-y-2 border-t border-[#F3F4F6] pt-4">
                 <p>
-                  <strong className="text-[#374151]">Categoría:</strong> {detailProduct.category} →{' '}
-                  {detailProduct.subcategory || 'General'}
+                  <strong className="text-[#374151]">Categoría:</strong> {detailProduct.category}
+                  {detailProduct.subcategory ? ` → ${detailProduct.subcategory}` : ''}
                 </p>
                 <p>
                   <strong className="text-[#374151]">Proveedor:</strong>{' '}
-                  {detailProduct.supplierName || 'No asignado'}
+                  {detailProduct.supplierName || 'No registrado'}
                 </p>
+                {detailProduct.supplierPhone && (
+                  <p>
+                    <strong className="text-[#374151]">WhatsApp / Teléfono:</strong>{' '}
+                    {detailProduct.supplierPhone}
+                  </p>
+                )}
                 {isSafeHttpUrl(detailProduct.supplierUrl) && (
                   <a
                     href={detailProduct.supplierUrl}
@@ -754,7 +537,7 @@ export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
                     rel="noreferrer"
                     className="inline-flex items-center gap-1 font-semibold text-[#1D4ED8] hover:underline"
                   >
-                    Abrir link del proveedor <ExternalLink className="h-3.5 w-3.5" />
+                    Abrir enlace del proveedor <ExternalLink className="h-3.5 w-3.5" />
                   </a>
                 )}
                 <p className="leading-relaxed text-[#6B7280]">
@@ -775,7 +558,7 @@ export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
                 }}
                 className="flex-1 rounded-xl bg-[#111318] py-2.5 text-xs font-semibold text-white"
               >
-                Editar completo
+                Editar producto
               </button>
               <button
                 type="button"

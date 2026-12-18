@@ -166,6 +166,7 @@ function sanitizeProductPayload(product: Product, nowIso: string): Product {
   if (product.supplierId) base.supplierId = String(product.supplierId).slice(0, 128);
   if (product.supplierName) base.supplierName = String(product.supplierName).slice(0, 120);
   if (product.supplierUrl) base.supplierUrl = String(product.supplierUrl).slice(0, 500);
+  if (product.supplierPhone) base.supplierPhone = String(product.supplierPhone).slice(0, 40);
   if (product.tagColor) base.tagColor = String(product.tagColor).slice(0, 20);
   if (product.status) base.status = String(product.status).slice(0, 40);
 
@@ -205,6 +206,7 @@ function sanitizeStoreSettingsPayload(settings: StoreSettings, nowIso: string): 
   if (settings.adminRole !== undefined) payload.adminRole = String(settings.adminRole).slice(0, 80);
   if (settings.adminEmail !== undefined) payload.adminEmail = String(settings.adminEmail).slice(0, 120);
   if (settings.adminPhone !== undefined) payload.adminPhone = String(settings.adminPhone).slice(0, 30);
+  if (settings.adminPhoto !== undefined) payload.adminPhoto = String(settings.adminPhoto).slice(0, 500);
   if (settings.businessRfc !== undefined) payload.businessRfc = String(settings.businessRfc).slice(0, 30);
   if (settings.businessAddress !== undefined) payload.businessAddress = String(settings.businessAddress).slice(0, 200);
   if (settings.billingEmail !== undefined) payload.billingEmail = String(settings.billingEmail).slice(0, 120);
