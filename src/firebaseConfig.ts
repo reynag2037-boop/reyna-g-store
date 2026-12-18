@@ -15,5 +15,7 @@ export const FIREBASE_CONFIG = {
   appId: '1:476953380517:web:bce377ed3100aaaff6af4c',
 };
 
-// Correo del único administrador autorizado para iniciar sesión en /admin:
+// Correos de los administradores autorizados para iniciar sesión en /admin
+// (también se permite cualquier usuario cuyo UID exista en la colección "admins" de Firestore):
 export const ADMIN_EMAIL = 'reynag2037@gmail.com';
+export const ADMIN_EMAILS = ['reynag2037@gmail.com', 'admin@reynag.com'];

@@ -25,8 +25,9 @@ import {
   ArrowLeft,
 } from 'lucide-react';
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, User } from 'firebase/auth';
-import { auth, isFirebaseConfigured } from '../firebase';
-import { ADMIN_EMAIL, FIREBASE_CONFIG } from '../firebaseConfig';
+import { doc, getDoc } from 'firebase/firestore';
+import { auth, db, isFirebaseConfigured } from '../firebase';
+import { ADMIN_EMAIL, ADMIN_EMAILS, FIREBASE_CONFIG } from '../firebaseConfig';
 import { INITIAL_PRODUCTS } from '../data/products';
 import {
   SEED_CATEGORIES,
@@ -213,30 +214,58 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     }, 3400);
   };
 
-  // Listen to Firebase Auth state
+  // Listen to Firebase Auth state and authorize allowed emails or UIDs in Firestore "admins"
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
       setAuthReady(true);
       return;
     }
     const firebaseAuth = auth;
+    let cancelled = false;
+    let checkSeq = 0;
+
+    const isAuthorizedAdmin = async (user: User): Promise<boolean> => {
+      const actual = (user.email || '').trim().toLowerCase();
+      const allowed = ADMIN_EMAILS.map((e) => e.trim().toLowerCase());
+      if (actual && allowed.includes(actual)) {
+        return true;
+      }
+      if (!db) {
+        return false;
+      }
+      try {
+        const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+        return adminSnap.exists();
+      } catch {
+        return false;
+      }
+    };
+
     const unsub = onAuthStateChanged(firebaseAuth, async (user) => {
+      const seq = ++checkSeq;
       if (user) {
-        const expected = ADMIN_EMAIL.trim().toLowerCase();
-        const actual = (user.email || '').trim().toLowerCase();
-        if (expected && actual !== expected) {
+        const authorized = await isAuthorizedAdmin(user);
+        if (cancelled || seq !== checkSeq) return;
+        if (!authorized) {
           await signOut(firebaseAuth);
+          if (cancelled || seq !== checkSeq) return;
           setCurrentUser(null);
-          setAuthError('Acceso denegado: este correo no tiene permisos de administrador.');
+          setAuthError('Acceso denegado: esta cuenta no tiene permisos de administrador.');
         } else {
+          setAuthError(null);
           setCurrentUser(user);
         }
       } else {
         setCurrentUser(null);
       }
-      setAuthReady(true);
+      if (!cancelled && seq === checkSeq) {
+        setAuthReady(true);
+      }
     });
-    return unsub;
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   }, []);
 
   // Subscribe to all Firestore admin collections once authenticated
@@ -301,11 +330,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       setAuthError(
         'Falta pegar tu configuración de Firebase en src/firebaseConfig.ts (apiKey, authDomain, projectId, etc.).'
       );
-      return;
-    }
-    const expected = ADMIN_EMAIL.trim().toLowerCase();
-    if (expected && emailInput.trim().toLowerCase() !== expected) {
-      setAuthError('Acceso denegado: solo el correo del administrador puede ingresar.');
       return;
     }
     setAuthLoading(true);
@@ -505,7 +529,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 autoComplete="email"
                 value={emailInput}
                 onChange={(e) => setEmailInput(e.target.value)}
-                placeholder="reynag2037@gmail.com"
+                placeholder="correo@ejemplo.com"
                 className="mt-1.5 h-11 w-full rounded-xl border border-[#E5E7EB] px-3.5 text-sm focus:border-[#111318] focus:outline-none"
               />
             </div>
