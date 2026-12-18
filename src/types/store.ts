@@ -24,13 +24,21 @@ export interface Product {
   sku: string;
   name: string;
   brand: string;
-  category: StoreCategory;
-  subcategory: StoreSubcategory;
+  category: string;
+  subcategory: string;
   description: string;
   price: number;
   oldPrice: number;
+  costPrice?: number;
   discount: number;
   stock: number;
+  minStock?: number;
+  soldCount?: number;
+  supplierId?: string;
+  supplierName?: string;
+  supplierUrl?: string;
+  tagColor?: string;
+  status?: string;
   rating: number;
   reviewsCount: number;
   soldLabel: string;
@@ -42,6 +50,7 @@ export interface Product {
   isNew?: boolean;
   images: string[];
   garmentType: GarmentType;
+  createdAt?: string;
   updatedAt?: string;
 }
 
@@ -58,6 +67,9 @@ export interface CartItem {
   garmentType: GarmentType;
 }
 
+export type AdminViewMode = 'mobile' | 'desktop';
+export type CurrencyCode = 'MXN' | 'USD' | 'EUR';
+
 export interface StoreSettings {
   storeName: string;
   promoBarText: string;
@@ -69,10 +81,27 @@ export interface StoreSettings {
   accentColor: string;
   whatsappNumber: string;
   freeShippingThreshold: number;
+  // Extended admin preferences (optional for backwards compatibility with existing Firestore doc)
+  adminViewMode?: AdminViewMode;
+  adminName?: string;
+  adminRole?: string;
+  adminEmail?: string;
+  adminPhone?: string;
+  language?: string;
+  currency?: CurrencyCode;
+  timezone?: string;
+  lowStockThreshold?: number;
+  notifyLowStock?: boolean;
+  notifyDailySummary?: boolean;
+  notifyCustomerMessages?: boolean;
+  businessRfc?: string;
+  businessAddress?: string;
+  billingEmail?: string;
+  invoiceSeries?: string;
   updatedAt?: string;
 }
 
-export type OrderStatus = 'Pendiente' | 'Pagado' | 'Enviado' | 'Entregado' | 'Cancelado';
+export type OrderStatus = 'Pendiente' | 'Procesando' | 'Pagado' | 'Enviado' | 'Entregado' | 'Completado' | 'Cancelado';
 
 export interface OrderItem {
   productId: string;
@@ -81,12 +110,14 @@ export interface OrderItem {
   quantity: number;
   size: string;
   colorName: string;
+  image?: string;
 }
 
 export interface OrderRecord {
   id: string;
   orderNumber: string;
   customerName: string;
+  customerEmail?: string;
   customerPhone: string;
   customerAddress: string;
   customerZip: string;
@@ -98,4 +129,5 @@ export interface OrderRecord {
   total: number;
   status: OrderStatus;
   createdAt: string;
+  notes?: string;
 }

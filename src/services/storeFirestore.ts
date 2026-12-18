@@ -113,22 +113,22 @@ export function subscribeToOrders(
 
 function sanitizeProductPayload(product: Product, nowIso: string): Product {
   const rawPrice = Number(product.price);
-  const price = Number.isFinite(rawPrice) ? Math.max(0, Math.round(rawPrice)) : 0;
+  const price = Number.isFinite(rawPrice) ? Math.max(0, Math.round(rawPrice * 100) / 100) : 0;
   const rawOldPrice = Number(product.oldPrice);
-  const oldPrice = Number.isFinite(rawOldPrice) ? Math.max(price, Math.round(rawOldPrice)) : price;
+  const oldPrice = Number.isFinite(rawOldPrice) ? Math.max(price, Math.round(rawOldPrice * 100) / 100) : price;
   const discount =
     oldPrice > price ? Math.round(((oldPrice - price) / oldPrice) * 100) : Math.max(0, Math.round(Number(product.discount) || 0));
   const rawStock = Number(product.stock);
   const stock = Number.isFinite(rawStock) ? Math.max(0, Math.round(rawStock)) : 0;
 
-  return {
+  const base: Product = {
     id: String(product.id).trim(),
     sku: String(product.sku || `RG-${Date.now()}`).trim().slice(0, 64),
-    name: String(product.name || 'Producto REYNA G').trim().slice(0, 160),
+    name: String(product.name || 'Producto Reyna G').trim().slice(0, 180),
     brand: String(product.brand || 'REYNA G').trim().slice(0, 60),
-    category: product.category,
-    subcategory: product.subcategory || 'Vestidos',
-    description: String(product.description || '').trim().slice(0, 1200),
+    category: String(product.category || 'Mujer').trim().slice(0, 80),
+    subcategory: String(product.subcategory || 'General').trim().slice(0, 80),
+    description: String(product.description || '').trim().slice(0, 1600),
     price,
     oldPrice,
     discount,
@@ -137,28 +137,50 @@ function sanitizeProductPayload(product: Product, nowIso: string): Product {
     rating: Number.isFinite(Number(product.rating)) ? Number(product.rating) : 4.9,
     reviewsCount: Number.isFinite(Number(product.reviewsCount)) ? Math.max(0, Math.round(Number(product.reviewsCount))) : 0,
     soldLabel: String(product.soldLabel || 'Nuevo ingreso').slice(0, 40),
-    sizes: Array.isArray(product.sizes) && product.sizes.length ? product.sizes.slice(0, 12) : ['XS', 'S', 'M', 'L', 'XL'],
+    sizes: Array.isArray(product.sizes) && product.sizes.length ? product.sizes.slice(0, 20) : ['XS', 'S', 'M', 'L', 'XL'],
     colors:
       Array.isArray(product.colors) && product.colors.length
-        ? product.colors.slice(0, 12).map((c) => ({
+        ? product.colors.slice(0, 20).map((c) => ({
             name: String(c?.name || 'Negro'),
             hex: String(c?.hex || '#18181B'),
           }))
         : [{ name: 'Negro', hex: '#18181B' }],
-    images: Array.isArray(product.images) ? product.images.filter((img) => typeof img === 'string').slice(0, 10) : [],
+    images: Array.isArray(product.images) ? product.images.filter((img) => typeof img === 'string').slice(0, 15) : [],
     garmentType: product.garmentType || 'dress',
     isFlashSale: Boolean(product.isFlashSale),
     isBestSeller: Boolean(product.isBestSeller),
     isNew: Boolean(product.isNew),
+    createdAt: product.createdAt || nowIso,
     updatedAt: nowIso,
   };
+
+  if (typeof product.costPrice === 'number' && Number.isFinite(product.costPrice)) {
+    base.costPrice = Math.max(0, Math.round(product.costPrice * 100) / 100);
+  }
+  if (typeof product.minStock === 'number' && Number.isFinite(product.minStock)) {
+    base.minStock = Math.max(0, Math.round(product.minStock));
+  }
+  if (typeof product.soldCount === 'number' && Number.isFinite(product.soldCount)) {
+    base.soldCount = Math.max(0, Math.round(product.soldCount));
+  }
+  if (product.supplierId) base.supplierId = String(product.supplierId).slice(0, 128);
+  if (product.supplierName) base.supplierName = String(product.supplierName).slice(0, 120);
+  if (product.supplierUrl) base.supplierUrl = String(product.supplierUrl).slice(0, 500);
+  if (product.tagColor) base.tagColor = String(product.tagColor).slice(0, 20);
+  if (product.status) base.status = String(product.status).slice(0, 40);
+
+  return base;
 }
 
 function sanitizeStoreSettingsPayload(settings: StoreSettings, nowIso: string): StoreSettings {
   const hexRegex = /^#[0-9a-fA-F]{6}$/;
   const rawThreshold = Number(settings.freeShippingThreshold);
-  return {
-    storeName: String(settings.storeName || 'REYNA G').trim().slice(0, 60) || 'REYNA G',
+  const rawLowStock = Number(settings.lowStockThreshold);
+  const currency = settings.currency === 'USD' || settings.currency === 'EUR' ? settings.currency : 'MXN';
+  const adminViewMode = settings.adminViewMode === 'mobile' || settings.adminViewMode === 'desktop' ? settings.adminViewMode : undefined;
+
+  const payload: StoreSettings = {
+    storeName: String(settings.storeName || 'REYNA G').trim().slice(0, 80) || 'REYNA G',
     promoBarText: String(settings.promoBarText || '').slice(0, 180),
     bannerBadge: String(settings.bannerBadge || '').slice(0, 40),
     bannerTitle: String(settings.bannerTitle || '').slice(0, 120),
@@ -168,8 +190,27 @@ function sanitizeStoreSettingsPayload(settings: StoreSettings, nowIso: string): 
     accentColor: hexRegex.test(settings.accentColor) ? settings.accentColor : '#E60023',
     whatsappNumber: String(settings.whatsappNumber || '').slice(0, 30),
     freeShippingThreshold: Number.isFinite(rawThreshold) ? Math.max(0, Math.round(rawThreshold)) : 1500,
+    currency,
+    language: String(settings.language || 'Español (Latinoamérica)').slice(0, 40),
+    timezone: String(settings.timezone || 'GMT-6 (Ciudad de México)').slice(0, 60),
+    lowStockThreshold: Number.isFinite(rawLowStock) ? Math.max(0, Math.round(rawLowStock)) : 20,
+    notifyLowStock: settings.notifyLowStock ?? true,
+    notifyDailySummary: settings.notifyDailySummary ?? true,
+    notifyCustomerMessages: settings.notifyCustomerMessages ?? true,
     updatedAt: nowIso,
   };
+
+  if (adminViewMode) payload.adminViewMode = adminViewMode;
+  if (settings.adminName !== undefined) payload.adminName = String(settings.adminName).slice(0, 80);
+  if (settings.adminRole !== undefined) payload.adminRole = String(settings.adminRole).slice(0, 80);
+  if (settings.adminEmail !== undefined) payload.adminEmail = String(settings.adminEmail).slice(0, 120);
+  if (settings.adminPhone !== undefined) payload.adminPhone = String(settings.adminPhone).slice(0, 30);
+  if (settings.businessRfc !== undefined) payload.businessRfc = String(settings.businessRfc).slice(0, 30);
+  if (settings.businessAddress !== undefined) payload.businessAddress = String(settings.businessAddress).slice(0, 200);
+  if (settings.billingEmail !== undefined) payload.billingEmail = String(settings.billingEmail).slice(0, 120);
+  if (settings.invoiceSeries !== undefined) payload.invoiceSeries = String(settings.invoiceSeries).slice(0, 20);
+
+  return payload;
 }
 
 export async function saveProductToFirestore(product: Product): Promise<void> {
@@ -237,7 +278,7 @@ export async function saveStoreSettingsToFirestore(settings: StoreSettings): Pro
   const path = 'config/store';
   try {
     const payload = sanitizeStoreSettingsPayload(settings, new Date().toISOString());
-    await setDoc(doc(db, 'config', 'store'), payload);
+    await setDoc(doc(db, 'config', 'store'), payload, { merge: true });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }

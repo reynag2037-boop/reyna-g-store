@@ -2,20 +2,28 @@
   "entities": {
     "Product": {
       "title": "Product",
-      "description": "Producto del catálogo de la tienda REYNA G",
+      "description": "Producto del catálogo e inventario de la tienda Reyna G",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "sku": { "type": "string", "maxLength": 64 },
-        "name": { "type": "string", "maxLength": 160 },
+        "name": { "type": "string", "maxLength": 180 },
         "brand": { "type": "string", "maxLength": 60 },
-        "category": { "type": "string", "enum": ["Mujer", "Hombre", "Niños", "Zapatos", "Accesorios"] },
-        "subcategory": { "type": "string", "enum": ["Vestidos", "Blusas", "Pantalones", "Conjuntos", "Zapatos", "Accesorios"] },
-        "description": { "type": "string", "maxLength": 1200 },
+        "category": { "type": "string", "maxLength": 80 },
+        "subcategory": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 1600 },
         "price": { "type": "number" },
         "oldPrice": { "type": "number" },
+        "costPrice": { "type": "number" },
         "discount": { "type": "number" },
         "stock": { "type": "number" },
+        "minStock": { "type": "number" },
+        "soldCount": { "type": "number" },
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "supplierName": { "type": "string", "maxLength": 120 },
+        "supplierUrl": { "type": "string", "maxLength": 500 },
+        "tagColor": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "maxLength": 40 },
         "inStock": { "type": "boolean" },
         "rating": { "type": "number" },
         "reviewsCount": { "type": "number" },
@@ -27,16 +35,17 @@
         "isFlashSale": { "type": "boolean" },
         "isBestSeller": { "type": "boolean" },
         "isNew": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 },
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "name", "category", "price", "stock", "inStock"]
     },
     "StoreConfig": {
       "title": "StoreConfig",
-      "description": "Configuración general de marca, banner, colores y WhatsApp",
+      "description": "Configuración general de marca, banner, colores, moneda y preferencias del panel",
       "type": "object",
       "properties": {
-        "storeName": { "type": "string", "maxLength": 60 },
+        "storeName": { "type": "string", "maxLength": 80 },
         "promoBarText": { "type": "string", "maxLength": 180 },
         "bannerBadge": { "type": "string", "maxLength": 40 },
         "bannerTitle": { "type": "string", "maxLength": 120 },
@@ -46,6 +55,22 @@
         "accentColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
         "whatsappNumber": { "type": "string", "maxLength": 30 },
         "freeShippingThreshold": { "type": "number" },
+        "adminViewMode": { "type": "string", "enum": ["mobile", "desktop"] },
+        "adminName": { "type": "string", "maxLength": 80 },
+        "adminRole": { "type": "string", "maxLength": 80 },
+        "adminEmail": { "type": "string", "maxLength": 120 },
+        "adminPhone": { "type": "string", "maxLength": 30 },
+        "language": { "type": "string", "maxLength": 40 },
+        "currency": { "type": "string", "enum": ["MXN", "USD", "EUR"] },
+        "timezone": { "type": "string", "maxLength": 60 },
+        "lowStockThreshold": { "type": "number" },
+        "notifyLowStock": { "type": "boolean" },
+        "notifyDailySummary": { "type": "boolean" },
+        "notifyCustomerMessages": { "type": "boolean" },
+        "businessRfc": { "type": "string", "maxLength": 30 },
+        "businessAddress": { "type": "string", "maxLength": 200 },
+        "billingEmail": { "type": "string", "maxLength": 120 },
+        "invoiceSeries": { "type": "string", "maxLength": 20 },
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["storeName", "primaryColor", "accentColor", "freeShippingThreshold"]
@@ -66,24 +91,92 @@
         "couponCode": { "type": "string", "maxLength": 30 },
         "shippingCost": { "type": "number" },
         "total": { "type": "number" },
-        "status": { "type": "string", "enum": ["Pendiente", "Pagado", "Enviado", "Entregado", "Cancelado"] },
-        "createdAt": { "type": "string", "maxLength": 64 }
+        "status": { "type": "string", "enum": ["Pendiente", "Procesando", "Pagado", "Enviado", "Entregado", "Completado", "Cancelado"] },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 400 }
       },
       "required": ["orderNumber", "customerName", "customerPhone", "customerAddress", "items", "total", "status", "createdAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Proveedor y enlace de catálogo mayorista",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "contactName": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "city": { "type": "string" },
+        "catalogUrl": { "type": "string" },
+        "notes": { "type": "string" }
+      },
+      "required": ["id", "name"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Categoría principal con lista de subcategorías dinámicas",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "subcategories": { "type": "array" }
+      },
+      "required": ["id", "name", "subcategories"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Directorio de clientes del e-commerce",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "city": { "type": "string" },
+        "ordersCount": { "type": "number" },
+        "totalSpent": { "type": "number" },
+        "lastOrderDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["Frecuente", "Activo", "Nuevo", "Inactivo"] }
+      },
+      "required": ["id", "name", "status"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Conversaciones de mensajería y soporte en tiempo real",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "customerName": { "type": "string" },
+        "channel": { "type": "string", "enum": ["general", "soporte"] },
+        "unreadCount": { "type": "number" },
+        "messages": { "type": "array" }
+      },
+      "required": ["id", "customerName", "messages"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Historial de reportes financieros, de ventas e inventario",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string", "enum": ["Ventas", "Inventario", "Finanzas"] },
+        "period": { "type": "string" },
+        "format": { "type": "string", "enum": ["CSV", "PDF"] },
+        "status": { "type": "string", "enum": ["Listo", "Procesando"] }
+      },
+      "required": ["id", "name", "category", "format", "status"]
     }
   },
   "firestore": {
-    "/products/{productId}": {
-      "schema": { "$ref": "#/entities/Product" },
-      "description": "Catálogo de productos públicos de la tienda"
-    },
-    "/config/{configId}": {
-      "schema": { "$ref": "#/entities/StoreConfig" },
-      "description": "Configuración pública de apariencia, banners y WhatsApp"
-    },
-    "/orders/{orderId}": {
-      "schema": { "$ref": "#/entities/Order" },
-      "description": "Pedidos de clientes (solo lectura/edición para el administrador)"
-    }
+    "/products/{productId}": { "schema": { "$ref": "#/entities/Product" }, "description": "Catálogo de productos públicos de la tienda" },
+    "/config/{configId}": { "schema": { "$ref": "#/entities/StoreConfig" }, "description": "Configuración y preferencias de Reyna G" },
+    "/orders/{orderId}": { "schema": { "$ref": "#/entities/Order" }, "description": "Pedidos de clientes" },
+    "/suppliers/{supplierId}": { "schema": { "$ref": "#/entities/Supplier" }, "description": "Proveedores mayoristas" },
+    "/categories/{categoryId}": { "schema": { "$ref": "#/entities/Category" }, "description": "Categorías y subcategorías dinámicas" },
+    "/customers/{customerId}": { "schema": { "$ref": "#/entities/Customer" }, "description": "Clientes registrados" },
+    "/conversations/{conversationId}": { "schema": { "$ref": "#/entities/Conversation" }, "description": "Bandeja de mensajes en tiempo real" },
+    "/reports/{reportId}": { "schema": { "$ref": "#/entities/Report" }, "description": "Historial de reportes exportados" }
   }
 }

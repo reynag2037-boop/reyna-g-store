@@ -7,14 +7,14 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isSignedIn() {
       return request.auth != null;
     }
 
-    // Solo el administrador autorizado puede modificar catálogo, configuración y ver pedidos.
+    // Solo el administrador autorizado puede modificar catálogo, inventario, proveedores, clientes, mensajes, reportes y configuración.
     function isAdmin() {
       return isSignedIn() && (
         ('email' in request.auth.token && request.auth.token.email.lower() == 'reynag2037@gmail.com') ||
@@ -24,35 +24,28 @@ service cloud.firestore {
 
     function isValidProduct(data) {
       return data.keys().hasAll(['id', 'name', 'category', 'price', 'stock', 'inStock']) &&
-        data.keys().hasOnly([
-          'id', 'sku', 'name', 'brand', 'category', 'subcategory',
-          'description', 'price', 'oldPrice', 'discount', 'stock',
-          'inStock', 'rating', 'reviewsCount', 'soldLabel', 'sizes',
-          'colors', 'images', 'garmentType', 'isFlashSale', 'isBestSeller',
-          'isNew', 'updatedAt'
-        ]) &&
         data.id is string && data.id.size() <= 128 &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
-        data.category in ['Mujer', 'Hombre', 'Niños', 'Zapatos', 'Accesorios'] &&
-        data.price is number && data.price >= 0 && data.price <= 500000 &&
-        data.stock is number && data.stock >= 0 && data.stock <= 100000 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 180 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        data.price is number && data.price >= 0 && data.price <= 5000000 &&
+        data.stock is number && data.stock >= 0 && data.stock <= 1000000 &&
         data.inStock is bool &&
-        (!('sizes' in data) || (data.sizes is list && data.sizes.size() <= 12)) &&
-        (!('colors' in data) || (data.colors is list && data.colors.size() <= 12)) &&
-        (!('images' in data) || (data.images is list && data.images.size() <= 10));
+        (!('costPrice' in data) || (data.costPrice is number && data.costPrice >= 0 && data.costPrice <= 5000000)) &&
+        (!('minStock' in data) || (data.minStock is number && data.minStock >= 0 && data.minStock <= 1000000)) &&
+        (!('soldCount' in data) || (data.soldCount is number && data.soldCount >= 0 && data.soldCount <= 10000000)) &&
+        (!('sizes' in data) || (data.sizes is list && data.sizes.size() <= 20)) &&
+        (!('colors' in data) || (data.colors is list && data.colors.size() <= 20)) &&
+        (!('images' in data) || (data.images is list && data.images.size() <= 15));
     }
 
     function isValidStoreConfig(data) {
       return data.keys().hasAll(['storeName', 'primaryColor', 'accentColor', 'freeShippingThreshold']) &&
-        data.keys().hasOnly([
-          'storeName', 'promoBarText', 'bannerBadge', 'bannerTitle',
-          'bannerSubtitle', 'bannerImage', 'primaryColor', 'accentColor',
-          'whatsappNumber', 'freeShippingThreshold', 'updatedAt'
-        ]) &&
-        data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 60 &&
+        data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 80 &&
         data.primaryColor is string && data.primaryColor.matches('^#[0-9a-fA-F]{6}$') &&
         data.accentColor is string && data.accentColor.matches('^#[0-9a-fA-F]{6}$') &&
-        data.freeShippingThreshold is number && data.freeShippingThreshold >= 0;
+        data.freeShippingThreshold is number && data.freeShippingThreshold >= 0 &&
+        (!('adminViewMode' in data) || data.adminViewMode in ['mobile', 'desktop']) &&
+        (!('currency' in data) || data.currency in ['MXN', 'USD', 'EUR']);
     }
 
     function isValidOrderCreate(data) {
@@ -60,17 +53,12 @@ service cloud.firestore {
           'orderNumber', 'customerName', 'customerPhone',
           'customerAddress', 'items', 'total', 'status', 'createdAt'
         ]) &&
-        data.keys().hasOnly([
-          'orderNumber', 'customerName', 'customerPhone', 'customerAddress',
-          'customerZip', 'items', 'subtotal', 'discountAmount', 'couponCode',
-          'shippingCost', 'total', 'status', 'createdAt'
-        ]) &&
         data.orderNumber is string && data.orderNumber.size() <= 40 &&
         data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 120 &&
         data.customerPhone is string && data.customerPhone.size() >= 5 && data.customerPhone.size() <= 30 &&
         data.customerAddress is string && data.customerAddress.size() >= 4 && data.customerAddress.size() <= 300 &&
         data.items is list && data.items.size() >= 1 && data.items.size() <= 50 &&
-        data.total is number && data.total >= 0 && data.total <= 1000000 &&
+        data.total is number && data.total >= 0 && data.total <= 10000000 &&
         data.status == 'Pendiente';
     }
 
@@ -82,22 +70,48 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Configuración de la tienda: lectura pública para sincronizar en tiempo real, escritura exclusiva de Admin
+    // Configuración de la tienda y preferencias del panel: lectura pública para sincronizar en tiempo real, escritura exclusiva de Admin
     match /config/{configId} {
       allow get: if configId == 'store';
       allow create, update: if configId == 'store' && isAdmin() && isValidStoreConfig(request.resource.data);
       allow delete: if false;
     }
 
-    // Pedidos: clientes pueden crear nuevos pedidos con estado 'Pendiente', solo Admin lee o actualiza
+    // Pedidos: clientes pueden crear nuevos pedidos con estado 'Pendiente', solo Admin lee, edita o borra
     match /orders/{orderId} {
       allow create: if isValidId(orderId) && isValidOrderCreate(request.resource.data);
       allow list: if isAdmin();
       allow get: if isAdmin();
       allow update: if isAdmin() &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) &&
-        request.resource.data.status in ['Pendiente', 'Pagado', 'Enviado', 'Entregado', 'Cancelado'];
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'notes']) &&
+        request.resource.data.status in ['Pendiente', 'Procesando', 'Pagado', 'Enviado', 'Entregado', 'Completado', 'Cancelado'];
       allow delete: if isAdmin();
+    }
+
+    // Proveedores: lectura y escritura exclusiva de Admin
+    match /suppliers/{supplierId} {
+      allow read, create, update, delete: if isAdmin();
+    }
+
+    // Categorías y subcategorías: lectura pública para filtros, escritura exclusiva de Admin
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Clientes: lectura y escritura exclusiva de Admin
+    match /customers/{customerId} {
+      allow read, create, update, delete: if isAdmin();
+    }
+
+    // Conversaciones y mensajes: lectura y escritura exclusiva de Admin
+    match /conversations/{conversationId} {
+      allow read, create, update, delete: if isAdmin();
+    }
+
+    // Historial de reportes: lectura y escritura exclusiva de Admin
+    match /reports/{reportId} {
+      allow read, create, update, delete: if isAdmin();
     }
 
     // Documentos de verificación de administrador
