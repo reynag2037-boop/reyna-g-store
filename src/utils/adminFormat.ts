@@ -90,15 +90,66 @@ export function isSafeImageSrc(src?: string): boolean {
   return isSafeHttpUrl(trimmed);
 }
 
-export function getStockStatus(
-  product: Pick<Product, 'stock' | 'minStock' | 'inStock'>,
-  defaultThreshold = 20
-): 'En stock' | 'Stock bajo' | 'Agotado' {
-  const stock = Number(product.stock) || 0;
-  if (stock <= 0 || product.inStock === false) return 'Agotado';
-  const min = typeof product.minStock === 'number' && product.minStock >= 0 ? product.minStock : defaultThreshold;
-  if (stock <= min) return 'Stock bajo';
-  return 'En stock';
+export function getProductImages(product: Pick<Product, 'images' | 'imagenes'>): string[] {
+  const fromEs = Array.isArray(product.imagenes)
+    ? product.imagenes.filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+    : [];
+  if (fromEs.length > 0) return fromEs;
+  return Array.isArray(product.images)
+    ? product.images.filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+    : [];
+}
+
+export function isProductAvailable(product: Pick<Product, 'disponible' | 'inStock'>): boolean {
+  if (typeof product.disponible === 'boolean') return product.disponible;
+  return product.inStock !== false;
+}
+
+export function getAvailabilityLabel(
+  product: Pick<Product, 'disponible' | 'inStock'>
+): 'Disponible' | 'No disponible' {
+  return isProductAvailable(product) ? 'Disponible' : 'No disponible';
+}
+
+export function compressImageToDataUrl(
+  file: File,
+  maxDimension = 900,
+  quality = 0.72
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Formato de imagen no compatible.'));
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxDimension || height > maxDimension) {
+          if (width >= height) {
+            height = Math.round((height * maxDimension) / width);
+            width = maxDimension;
+          } else {
+            width = Math.round((width * maxDimension) / height);
+            height = maxDimension;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('No se pudo procesar la imagen.'));
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 export function getEstimatedCost(product: Product): number {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   Plus,
@@ -8,17 +8,28 @@ import {
   TrendingUp,
   TrendingDown,
   Save,
+  Upload,
+  Link2,
+  Star,
+  GripVertical,
 } from 'lucide-react';
 import { CurrencyCode, GarmentType, Product } from '../../types/store';
 import { CategoryRecord } from '../../types/admin';
-import { formatCurrency, generateSku, isSafeHttpUrl } from '../../utils/adminFormat';
+import {
+  compressImageToDataUrl,
+  formatCurrency,
+  generateSku,
+  getProductImages,
+  isProductAvailable,
+  isSafeHttpUrl,
+  isSafeImageSrc,
+} from '../../utils/adminFormat';
 
 interface ProductFormModalProps {
   open: boolean;
   editingProduct: Product | null;
   categories: CategoryRecord[];
   currency: CurrencyCode;
-  lowStockThreshold: number;
   storeName: string;
   onClose: () => void;
   onSaveProduct: (product: Product) => Promise<void>;
@@ -27,23 +38,35 @@ interface ProductFormModalProps {
 }
 
 const TAG_SWATCHES = ['#111318', '#B91C1C', '#1D4ED8', '#0F7A4A', '#92400E', '#6B21A8', '#BE185D', '#475569'];
+const MAX_IMAGES = 15;
 
 export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   open,
   editingProduct,
   categories,
   currency,
-  lowStockThreshold,
   storeName,
   onClose,
   onSaveProduct,
   onCreateCategory,
   onCreateSubcategory,
 }) => {
-  // 1. Información básica
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // 0. Galería de imágenes (PRIMERO)
+  const [gallery, setGallery] = useState<string[]>([]);
+  const [linkInput, setLinkInput] = useState('');
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
+  const [galleryNote, setGalleryNote] = useState<string | null>(null);
+  const [tagColor, setTagColor] = useState('#111318');
+
+  // 1. Información básica + Disponibilidad
   const [name, setName] = useState('');
   const [sku, setSku] = useState('');
   const [description, setDescription] = useState('');
+  const [disponible, setDisponible] = useState(true);
 
   // 2. Categoría y subcategoría
   const [category, setCategory] = useState('');
@@ -54,17 +77,12 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   const [price, setPrice] = useState<number>(0);
   const [oldPrice, setOldPrice] = useState<number>(0);
 
-  // 4. Inventario e imagen
-  const [stock, setStock] = useState<number>(10);
-  const [minStock, setMinStock] = useState<number>(lowStockThreshold);
-  const [imageUrl, setImageUrl] = useState('');
-  const [tagColor, setTagColor] = useState('#111318');
-  const [garmentType, setGarmentType] = useState<GarmentType>('dress');
-
-  // 5. Proveedor (simple, sin módulo aparte)
+  // 4. Proveedor (opcional)
   const [supplierName, setSupplierName] = useState('');
   const [supplierUrl, setSupplierUrl] = useState('');
   const [supplierPhone, setSupplierPhone] = useState('');
+
+  const [garmentType, setGarmentType] = useState<GarmentType>('dress');
 
   // Inline quick creation mini-forms for Category / Subcategory
   const [showNewCat, setShowNewCat] = useState(false);
@@ -79,13 +97,20 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   useEffect(() => {
     if (!open) return;
     setErrorMsg(null);
+    setGalleryNote(null);
+    setLinkInput('');
+    setDragIdx(null);
+    setDragOverIdx(null);
     setShowNewCat(false);
     setShowNewSub(false);
 
     if (editingProduct) {
+      setGallery(getProductImages(editingProduct));
+      setTagColor(editingProduct.tagColor || editingProduct.colors?.[0]?.hex || '#111318');
       setName(editingProduct.name || '');
       setSku(editingProduct.sku || '');
       setDescription(editingProduct.description || '');
+      setDisponible(isProductAvailable(editingProduct));
       setCategory(editingProduct.category || categories[0]?.name || 'Mujer');
       setSubcategory(editingProduct.subcategory || '');
       setCostPrice(
@@ -95,34 +120,29 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       );
       setPrice(editingProduct.price || 0);
       setOldPrice(editingProduct.oldPrice || 0);
-      setStock(editingProduct.stock ?? 0);
-      setMinStock(editingProduct.minStock ?? lowStockThreshold);
-      setImageUrl((editingProduct.images || []).join('\n'));
-      setTagColor(editingProduct.tagColor || editingProduct.colors?.[0]?.hex || '#111318');
       setGarmentType(editingProduct.garmentType || 'dress');
       setSupplierName(editingProduct.supplierName || '');
       setSupplierUrl(editingProduct.supplierUrl || '');
       setSupplierPhone(editingProduct.supplierPhone || '');
     } else {
       const defCat = categories[0]?.name || 'Mujer';
+      setGallery([]);
+      setTagColor('#111318');
       setName('');
       setSku(generateSku(defCat));
       setDescription('');
+      setDisponible(true);
       setCategory(defCat);
       setSubcategory(categories[0]?.subcategories?.[0] || '');
       setCostPrice(0);
       setPrice(0);
       setOldPrice(0);
-      setStock(10);
-      setMinStock(lowStockThreshold);
-      setImageUrl('');
-      setTagColor('#111318');
       setGarmentType('dress');
       setSupplierName('');
       setSupplierUrl('');
       setSupplierPhone('');
     }
-  }, [open, editingProduct, categories, lowStockThreshold]);
+  }, [open, editingProduct, categories]);
 
   const activeCategoryObj = useMemo(
     () => categories.find((c) => c.name.toLowerCase() === category.toLowerCase()) || null,
@@ -140,6 +160,101 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   const marginPct = Number(price) > 0 ? (netProfit / Number(price)) * 100 : 0;
   const isProfitable = netProfit >= 0;
   const hasValidSupplierUrl = isSafeHttpUrl(supplierUrl);
+
+  const handleUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    setGalleryNote(null);
+
+    const slotsLeft = MAX_IMAGES - gallery.length;
+    if (slotsLeft <= 0) {
+      setGalleryNote(`Máximo ${MAX_IMAGES} imágenes por producto.`);
+      e.target.value = '';
+      return;
+    }
+
+    const toProcess = files.slice(0, slotsLeft);
+    setUploadingFiles(true);
+    try {
+      const added: string[] = [];
+      let currentBytes = gallery.reduce((sum, img) => sum + img.length, 0);
+
+      for (const file of toProcess) {
+        if (!file.type.startsWith('image/')) continue;
+        // Progressive compression so multiple images stay comfortably inside Firestore's 1MB doc limit
+        let compressed = await compressImageToDataUrl(file, 860, 0.72);
+        if (currentBytes + compressed.length > 820_000) {
+          compressed = await compressImageToDataUrl(file, 640, 0.58);
+        }
+        if (currentBytes + compressed.length > 880_000) {
+          setGalleryNote(
+            'Se alcanzó el límite de tamaño recomendado de Firestore. Puedes agregar más imágenes usando links URL.'
+          );
+          break;
+        }
+        currentBytes += compressed.length;
+        added.push(compressed);
+      }
+
+      if (added.length > 0) {
+        setGallery((prev) => [...prev, ...added]);
+      }
+      if (files.length > slotsLeft) {
+        setGalleryNote(`Solo se agregaron ${added.length} imágenes (máximo ${MAX_IMAGES}).`);
+      }
+    } catch (err) {
+      setGalleryNote(err instanceof Error ? err.message : 'No se pudieron cargar las imágenes.');
+    } finally {
+      setUploadingFiles(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleAddLink = () => {
+    const trimmed = linkInput.trim();
+    if (!trimmed) return;
+    if (gallery.length >= MAX_IMAGES) {
+      setGalleryNote(`Máximo ${MAX_IMAGES} imágenes por producto.`);
+      return;
+    }
+    if (!isSafeHttpUrl(trimmed) && !(trimmed.startsWith('/') && !trimmed.startsWith('//'))) {
+      setGalleryNote('Ingresa una URL válida que comience con https:// o http://');
+      return;
+    }
+    setGallery((prev) => [...prev, trimmed]);
+    setLinkInput('');
+    setGalleryNote(null);
+  };
+
+  const handleMakeCover = (idx: number) => {
+    if (idx <= 0 || idx >= gallery.length) return;
+    setGallery((prev) => {
+      const next = [...prev];
+      const [chosen] = next.splice(idx, 1);
+      next.unshift(chosen);
+      return next;
+    });
+  };
+
+  const handleRemoveImage = (idx: number) => {
+    setGallery((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleDropImage = (targetIdx: number) => {
+    if (dragIdx === null || dragIdx === targetIdx) {
+      setDragIdx(null);
+      setDragOverIdx(null);
+      return;
+    }
+    setGallery((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(dragIdx, 1);
+      next.splice(targetIdx, 0, moved);
+      return next;
+    });
+    setDragIdx(null);
+    setDragOverIdx(null);
+  };
 
   const handleAddCategory = async () => {
     const trimmed = newCatName.trim();
@@ -192,14 +307,9 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       const safePrice = Math.max(0, Number(price) || 0);
       const safeOldPrice = Math.max(safePrice, Number(oldPrice) || safePrice);
       const safeCost = Math.max(0, Number(costPrice) || 0);
-      const safeStock = Math.max(0, Math.round(Number(stock) || 0));
-      const safeMinStock = Math.max(0, Math.round(Number(minStock) || 0));
       const discount =
         safeOldPrice > safePrice ? Math.round(((safeOldPrice - safePrice) / safeOldPrice) * 100) : 0;
-      const images = imageUrl
-        .split('\n')
-        .map((s) => s.trim())
-        .filter((s) => isSafeHttpUrl(s) || (s.startsWith('/') && !s.startsWith('//')));
+      const cleanGallery = gallery.filter((s) => isSafeImageSrc(s)).slice(0, MAX_IMAGES);
 
       const payload: Product = {
         id: editingProduct?.id || `rg-${Date.now()}`,
@@ -213,9 +323,9 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         oldPrice: safeOldPrice,
         costPrice: safeCost,
         discount,
-        stock: safeStock,
-        minStock: safeMinStock,
-        inStock: safeStock > 0,
+        stock: editingProduct?.stock ?? 0,
+        inStock: disponible,
+        disponible,
         supplierId: '',
         supplierName: supplierName.trim(),
         supplierUrl: isSafeHttpUrl(supplierUrl) ? supplierUrl.trim() : '',
@@ -229,7 +339,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         colors: editingProduct?.colors?.length
           ? editingProduct.colors
           : [{ name: 'Principal', hex: tagColor }],
-        images,
+        images: cleanGallery,
+        imagenes: cleanGallery,
         garmentType,
         isFlashSale: editingProduct?.isFlashSale ?? false,
         isBestSeller: editingProduct?.isBestSeller ?? false,
@@ -283,11 +394,201 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
             </div>
           )}
 
+          {/* 0. GALERÍA DE IMÁGENES (PRIMERO, ANTES DEL NOMBRE) */}
+          <section className="space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F3F4F6] pb-2">
+              <h3 className="font-display text-sm font-bold text-[#111318]">
+                0. Galería de imágenes (opcional)
+              </h3>
+              <span className="text-[11px] font-medium text-[#6B7280] tabular-nums">
+                {gallery.length} / {MAX_IMAGES}
+              </span>
+            </div>
+
+            {/* Thumbnail Grid */}
+            {gallery.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-[11px] text-[#6B7280]">
+                  La primera imagen es la <strong className="text-[#111318]">PORTADA</strong>. Arrastra para reordenar o pulsa &quot;Hacer portada&quot;.
+                </p>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  {gallery.map((src, idx) => {
+                    const isCover = idx === 0;
+                    const isOver = dragOverIdx === idx && dragIdx !== idx;
+                    return (
+                      <div
+                        key={`${idx}-${src.slice(0, 24)}`}
+                        draggable
+                        onDragStart={() => setDragIdx(idx)}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          setDragOverIdx(idx);
+                        }}
+                        onDragLeave={() => setDragOverIdx(null)}
+                        onDrop={() => handleDropImage(idx)}
+                        onDragEnd={() => {
+                          setDragIdx(null);
+                          setDragOverIdx(null);
+                        }}
+                        className={`group relative overflow-hidden rounded-xl border bg-[#F9FAFB] transition-all ${
+                          isOver
+                            ? 'border-[#111318] ring-2 ring-[#111318]/20'
+                            : isCover
+                            ? 'border-[#111318]'
+                            : 'border-[#E5E7EB]'
+                        } ${dragIdx === idx ? 'opacity-50' : ''}`}
+                      >
+                        <div className="relative aspect-square w-full overflow-hidden bg-white">
+                          <img
+                            src={src}
+                            alt={`Imagen ${idx + 1}`}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveImage(idx)}
+                            aria-label="Eliminar imagen"
+                            className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white hover:bg-[#B91C1C]"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                          <div
+                            title="Arrastra para reordenar"
+                            className="absolute left-1.5 top-1.5 flex h-6 w-6 cursor-grab items-center justify-center rounded-full bg-black/55 text-white active:cursor-grabbing"
+                          >
+                            <GripVertical className="h-3.5 w-3.5" />
+                          </div>
+                          {isCover && (
+                            <span className="absolute bottom-1.5 left-1.5 rounded-full bg-[#111318] px-2 py-0.5 text-[10px] font-bold text-white">
+                              PORTADA
+                            </span>
+                          )}
+                        </div>
+                        {!isCover && (
+                          <button
+                            type="button"
+                            onClick={() => handleMakeCover(idx)}
+                            className="flex w-full items-center justify-center gap-1 border-t border-[#E5E7EB] bg-white py-1.5 text-[11px] font-semibold text-[#111318] hover:bg-[#F4F5F7]"
+                          >
+                            <Star className="h-3 w-3" />
+                            Hacer portada
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Add Controls: A) Upload multiple files + B) Add URL links one by one */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+              <div className="sm:col-span-5">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  onChange={handleUploadFiles}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={uploadingFiles || gallery.length >= MAX_IMAGES}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#9CA3AF] bg-[#F9FAFB] px-3 text-xs font-semibold text-[#111318] hover:border-[#111318] hover:bg-[#F4F5F7] disabled:opacity-50"
+                >
+                  <Upload className="h-4 w-4" />
+                  {uploadingFiles ? 'Cargando fotos...' : 'Subir imágenes (varias)'}
+                </button>
+              </div>
+              <div className="flex gap-2 sm:col-span-7">
+                <div className="relative min-w-0 flex-1">
+                  <Link2 className="absolute left-3 top-3 h-4 w-4 text-[#9CA3AF]" />
+                  <input
+                    type="url"
+                    value={linkInput}
+                    onChange={(e) => setLinkInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddLink();
+                      }
+                    }}
+                    placeholder="https://... pega un link de imagen"
+                    className="h-10 w-full rounded-xl border border-[#E5E7EB] pl-9 pr-3 font-mono-nums text-xs focus:border-[#111318] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAddLink}
+                  className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl bg-[#111318] px-3.5 text-xs font-semibold text-white hover:bg-[#22242A] whitespace-nowrap"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Agregar link
+                </button>
+              </div>
+            </div>
+
+            {galleryNote && (
+              <p className="rounded-xl border border-[#FDE68A] bg-[#FEF3C7] px-3 py-2 text-[11px] font-medium text-[#92400E]">
+                {galleryNote}
+              </p>
+            )}
+
+            {/* Color de etiqueta (fallback si no hay foto) */}
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <span className="text-[11px] font-semibold text-[#6B7280]">
+                Color de etiqueta (si no hay foto):
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {TAG_SWATCHES.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => setTagColor(hex)}
+                    aria-label={`Color ${hex}`}
+                    className={`h-6 w-6 rounded-full border-2 transition-transform ${
+                      tagColor === hex
+                        ? 'scale-110 border-[#111318] ring-2 ring-[#E5E7EB]'
+                        : 'border-white'
+                    }`}
+                    style={{ backgroundColor: hex }}
+                  />
+                ))}
+              </div>
+            </div>
+          </section>
+
           {/* 1. Información básica */}
           <section className="space-y-4">
-            <h3 className="border-b border-[#F3F4F6] pb-2 font-display text-sm font-bold text-[#111318]">
-              1. Información básica
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F3F4F6] pb-2">
+              <h3 className="font-display text-sm font-bold text-[#111318]">
+                1. Información básica
+              </h3>
+              <div className="inline-flex rounded-xl border border-[#E5E7EB] bg-[#F4F5F7] p-0.5 text-[11px] font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setDisponible(true)}
+                  className={`rounded-lg px-2.5 py-1 transition-colors ${
+                    disponible ? 'bg-[#E6F7EE] text-[#0F7A4A]' : 'text-[#6B7280]'
+                  }`}
+                >
+                  Disponible
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDisponible(false)}
+                  className={`rounded-lg px-2.5 py-1 transition-colors ${
+                    !disponible ? 'bg-white text-[#374151] shadow-sm' : 'text-[#6B7280]'
+                  }`}
+                >
+                  No disponible
+                </button>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
               <div className="sm:col-span-8">
                 <label className="block text-xs font-semibold text-[#374151]">Nombre *</label>
@@ -519,72 +820,10 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
             </div>
           </section>
 
-          {/* 4. Inventario e Imagen */}
+          {/* 4. Proveedor (opcional) */}
           <section className="space-y-4">
             <h3 className="border-b border-[#F3F4F6] pb-2 font-display text-sm font-bold text-[#111318]">
-              4. Inventario e imagen
-            </h3>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label className="block text-xs font-semibold text-[#374151]">Stock actual</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={stock}
-                  onChange={(e) => setStock(Number(e.target.value))}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 font-mono-nums text-sm text-[#111318] focus:border-[#111318] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#374151]">Stock mínimo</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={minStock}
-                  onChange={(e) => setMinStock(Number(e.target.value))}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] px-3 font-mono-nums text-sm text-[#111318] focus:border-[#111318] focus:outline-none"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-[#374151]">
-                  URL de imagen (opcional, una por línea)
-                </label>
-                <textarea
-                  rows={2}
-                  value={imageUrl}
-                  onChange={(e) => setImageUrl(e.target.value)}
-                  placeholder="https://..."
-                  className="mt-1.5 w-full rounded-xl border border-[#E5E7EB] p-3 font-mono-nums text-xs focus:border-[#111318] focus:outline-none"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-[#374151]">
-                  Color de etiqueta (si no hay foto)
-                </label>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {TAG_SWATCHES.map((hex) => (
-                    <button
-                      key={hex}
-                      type="button"
-                      onClick={() => setTagColor(hex)}
-                      aria-label={`Color ${hex}`}
-                      className={`h-7 w-7 rounded-full border-2 transition-transform ${
-                        tagColor === hex
-                          ? 'scale-110 border-[#111318] ring-2 ring-[#E5E7EB]'
-                          : 'border-white'
-                      }`}
-                      style={{ backgroundColor: hex }}
-                    />
-                  ))}
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* 5. Proveedor (simple, sin módulo aparte) */}
-          <section className="space-y-4">
-            <h3 className="border-b border-[#F3F4F6] pb-2 font-display text-sm font-bold text-[#111318]">
-              5. Proveedor (opcional)
+              4. Proveedor (opcional)
             </h3>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
@@ -650,7 +889,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || uploadingFiles}
               className="inline-flex items-center gap-2 rounded-xl bg-[#111318] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#22242A] disabled:opacity-50"
             >
               <Save className="h-3.5 w-3.5" />

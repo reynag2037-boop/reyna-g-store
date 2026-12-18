@@ -43,7 +43,7 @@ import {
   StoreSettings,
 } from '../types/store';
 import { AdminSection, CategoryRecord } from '../types/admin';
-import { getInitials, getStockStatus, isSafeImageSrc } from '../utils/adminFormat';
+import { getInitials, isSafeImageSrc } from '../utils/adminFormat';
 import { AdminDashboardView } from './admin/AdminDashboardView';
 import { AdminOrdersView } from './admin/AdminOrdersView';
 import { AdminProductsView } from './admin/AdminProductsView';
@@ -232,20 +232,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   }, [authReady, currentUser]);
 
   const currency = storeSettings.currency || 'MXN';
-  const lowStockThreshold = storeSettings.lowStockThreshold ?? 20;
-
-  const lowStockProducts = useMemo(
-    () => products.filter((p) => getStockStatus(p, lowStockThreshold) !== 'En stock'),
-    [products, lowStockThreshold]
-  );
 
   const pendingOrdersCount = useMemo(
     () => orders.filter((o) => o.status === 'Pendiente' || o.status === 'Procesando').length,
     [orders]
   );
 
-  const totalAlerts =
-    (storeSettings.notifyLowStock !== false ? lowStockProducts.length : 0) + pendingOrdersCount;
+  const totalAlerts = pendingOrdersCount;
 
   const handleToggleViewMode = async (mode: AdminViewMode) => {
     setViewMode(mode);
@@ -668,18 +661,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     </button>
                   </div>
                   <div className="mt-2.5 space-y-2 text-xs">
-                    {storeSettings.notifyLowStock !== false && lowStockProducts.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNotifOpen(false);
-                          navigate('productos');
-                        }}
-                        className="w-full rounded-xl bg-[#FEF3C7] p-2.5 text-left text-[#92400E]"
-                      >
-                        <strong>{lowStockProducts.length}</strong> producto(s) con stock bajo o agotado
-                      </button>
-                    )}
                     {pendingOrdersCount > 0 && (
                       <button
                         type="button"
@@ -809,7 +790,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               products={products}
               orders={orders}
               currency={currency}
-              lowStockThreshold={lowStockThreshold}
               viewMode={viewMode}
               onNavigate={navigate}
             />
@@ -830,7 +810,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
               products={products}
               categories={categories}
               currency={currency}
-              lowStockThreshold={lowStockThreshold}
               viewMode={viewMode}
               globalSearch={globalSearch}
               onOpenCreate={() => {
@@ -864,7 +843,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         editingProduct={editingProduct}
         categories={categories}
         currency={currency}
-        lowStockThreshold={lowStockThreshold}
         storeName={storeSettings.storeName || 'REYNA G'}
         onClose={() => setProductModalOpen(false)}
         onSaveProduct={handleSaveProduct}

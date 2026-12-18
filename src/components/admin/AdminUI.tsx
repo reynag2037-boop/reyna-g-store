@@ -63,25 +63,19 @@ export const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
   if (
     norm === 'activo' ||
     norm === 'completado' ||
-    norm === 'en stock' ||
     norm === 'disponible' ||
     norm === 'entregado' ||
     norm === 'pagado' ||
     norm === 'listo'
   ) {
     cls = 'bg-[#E6F7EE] text-[#0F7A4A]';
-  } else if (
-    norm === 'pendiente' ||
-    norm === 'stock bajo' ||
-    norm === 'procesando' ||
-    norm === 'enviado'
-  ) {
+  } else if (norm === 'pendiente' || norm === 'procesando' || norm === 'enviado') {
     cls = 'bg-[#FEF3C7] text-[#92400E]';
-  } else if (norm === 'agotado' || norm === 'cancelado') {
+  } else if (norm === 'cancelado') {
     cls = 'bg-[#FEE2E2] text-[#B91C1C]';
   } else if (norm === 'frecuente' || norm === 'nuevo' || norm === 'info') {
     cls = 'bg-[#DBEAFE] text-[#1D4ED8]';
-  } else if (norm === 'inactivo') {
+  } else if (norm === 'no disponible' || norm === 'inactivo') {
     cls = 'bg-[#F3F4F6] text-[#4B5563]';
   }
 

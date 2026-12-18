@@ -46,10 +46,12 @@ export interface Product {
   sizes: string[];
   colors: ProductColor[];
   inStock: boolean;
+  disponible?: boolean;
   isFlashSale?: boolean;
   isBestSeller?: boolean;
   isNew?: boolean;
   images: string[];
+  imagenes?: string[];
   garmentType: GarmentType;
   createdAt?: string;
   updatedAt?: string;

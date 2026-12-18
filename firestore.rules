@@ -35,7 +35,9 @@ service cloud.firestore {
         (!('soldCount' in data) || (data.soldCount is number && data.soldCount >= 0 && data.soldCount <= 10000000)) &&
         (!('sizes' in data) || (data.sizes is list && data.sizes.size() <= 20)) &&
         (!('colors' in data) || (data.colors is list && data.colors.size() <= 20)) &&
-        (!('images' in data) || (data.images is list && data.images.size() <= 15));
+        (!('images' in data) || (data.images is list && data.images.size() <= 15)) &&
+        (!('imagenes' in data) || (data.imagenes is list && data.imagenes.size() <= 15)) &&
+        (!('disponible' in data) || data.disponible is bool);
     }
 
     function isValidStoreConfig(data) {

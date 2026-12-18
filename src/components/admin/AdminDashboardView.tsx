@@ -22,8 +22,9 @@ import {
   formatCompactCurrency,
   formatCurrency,
   formatRelativeMexicoTime,
+  getAvailabilityLabel,
   getEstimatedCost,
-  getStockStatus,
+  getProductImages,
   MEXICO_TZ,
 } from '../../utils/adminFormat';
 import { KpiCard, ProductThumb, StatusBadge } from './AdminUI';
@@ -32,7 +33,6 @@ interface AdminDashboardViewProps {
   products: Product[];
   orders: OrderRecord[];
   currency: CurrencyCode;
-  lowStockThreshold: number;
   viewMode: AdminViewMode;
   onNavigate: (section: AdminSection) => void;
 }
@@ -79,7 +79,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   products,
   orders,
   currency,
-  lowStockThreshold,
   viewMode,
   onNavigate,
 }) => {
@@ -144,7 +143,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const bestSelling = useMemo(() => {
     const tally = new Map<
       string,
-      { key: string; name: string; sku: string; image?: string; price: number; cost: number; sold: number; stock: number; status: string; tagColor?: string }
+      { key: string; name: string; sku: string; image?: string; price: number; sold: number; status: string; tagColor?: string }
     >();
 
     validOrders.forEach((ord) => {
@@ -156,16 +155,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         if (existing) {
           existing.sold += qty;
         } else {
+          const imgs = prod ? getProductImages(prod) : [];
           tally.set(key, {
             key,
             name: prod?.name || item.name,
             sku: prod?.sku || '—',
-            image: prod?.images?.[0] || item.image,
+            image: imgs[0] || item.image,
             price: prod?.price ?? (Number(item.price) || 0),
-            cost: prod ? getEstimatedCost(prod) : 0,
             sold: qty,
-            stock: prod?.stock ?? 0,
-            status: prod ? getStockStatus(prod, lowStockThreshold) : 'En stock',
+            status: prod ? getAvailabilityLabel(prod) : 'Disponible',
             tagColor: prod?.tagColor,
           });
         }
@@ -175,7 +173,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     return Array.from(tally.values())
       .sort((a, b) => b.sold - a.sold)
       .slice(0, 5);
-  }, [validOrders, productById, lowStockThreshold]);
+  }, [validOrders, productById]);
 
   const recentOrders = useMemo(() => orders.slice(0, 5), [orders]);
 
@@ -337,7 +335,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold text-[#111318]">{p.name}</p>
                     <p className="mt-0.5 text-xs text-[#6B7280] tabular-nums">
-                      {formatCompactCurrency(p.price, currency)} · {p.sold} vendidos · Stock {p.stock}
+                      {formatCompactCurrency(p.price, currency)} · {p.sold} vendidos
                     </p>
                   </div>
                   <StatusBadge status={p.status} />
@@ -346,13 +344,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </div>
           ) : (
             <div className="overflow-x-auto border-t border-[#F3F4F6]">
-              <table className="w-full min-w-[540px] text-left text-xs">
+              <table className="w-full min-w-[480px] text-left text-xs">
                 <thead className="bg-[#F9FAFB] font-semibold text-[#6B7280]">
                   <tr>
                     <th className="px-5 py-3">Producto</th>
                     <th className="px-3 py-3">Precio</th>
                     <th className="px-3 py-3">Vendidos</th>
-                    <th className="px-3 py-3">Stock</th>
                     <th className="px-5 py-3 text-right">Estado</th>
                   </tr>
                 </thead>
@@ -379,7 +376,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         {formatCompactCurrency(p.price, currency)}
                       </td>
                       <td className="px-3 py-3 text-[#374151] tabular-nums">{p.sold} pzs</td>
-                      <td className="px-3 py-3 text-[#374151] tabular-nums">{p.stock} pzs</td>
                       <td className="px-5 py-3 text-right">
                         <StatusBadge status={p.status} />
                       </td>

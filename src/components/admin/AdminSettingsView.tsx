@@ -268,12 +268,6 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
 
             <div className="divide-y divide-[#F3F4F6]">
               <ToggleRow
-                title="Alertas de stock bajo"
-                subtitle={`Avisa cuando un producto tenga menos de ${draft.lowStockThreshold ?? 20} piezas`}
-                checked={draft.notifyLowStock ?? true}
-                onChange={(v) => setDraft({ ...draft, notifyLowStock: v })}
-              />
-              <ToggleRow
                 title="Resumen diario de ventas"
                 subtitle="Prepara un resumen al cierre del día (GMT-6)"
                 checked={draft.notifyDailySummary ?? true}

@@ -63,13 +63,27 @@ export function subscribeToProducts(
       }
       const list: Product[] = snapshot.docs.map((d) => {
         const data = d.data() as Partial<Product>;
-        const stock = typeof data.stock === 'number' ? data.stock : data.inStock === false ? 0 : 10;
+        const rawStock = typeof data.stock === 'number' ? data.stock : 0;
+        const gallery =
+          Array.isArray(data.imagenes) && data.imagenes.length > 0
+            ? data.imagenes.filter((u): u is string => typeof u === 'string')
+            : Array.isArray(data.images)
+            ? data.images.filter((u): u is string => typeof u === 'string')
+            : [];
+        const disponible =
+          typeof data.disponible === 'boolean'
+            ? data.disponible
+            : typeof data.inStock === 'boolean'
+            ? data.inStock
+            : true;
         return {
           ...(data as Product),
           id: d.id,
-          stock,
-          inStock: typeof data.inStock === 'boolean' ? data.inStock : stock > 0,
-          images: Array.isArray(data.images) ? data.images : [],
+          stock: rawStock,
+          inStock: disponible,
+          disponible,
+          images: gallery,
+          imagenes: gallery,
           sizes: Array.isArray(data.sizes) && data.sizes.length ? data.sizes : ['XS', 'S', 'M', 'L', 'XL'],
           colors:
             Array.isArray(data.colors) && data.colors.length
@@ -120,6 +134,17 @@ function sanitizeProductPayload(product: Product, nowIso: string): Product {
     oldPrice > price ? Math.round(((oldPrice - price) / oldPrice) * 100) : Math.max(0, Math.round(Number(product.discount) || 0));
   const rawStock = Number(product.stock);
   const stock = Number.isFinite(rawStock) ? Math.max(0, Math.round(rawStock)) : 0;
+  const available =
+    typeof product.disponible === 'boolean' ? product.disponible : product.inStock !== false;
+  const gallerySource =
+    Array.isArray(product.imagenes)
+      ? product.imagenes
+      : Array.isArray(product.images)
+      ? product.images
+      : [];
+  const gallery = gallerySource
+    .filter((img): img is string => typeof img === 'string' && img.trim().length > 0)
+    .slice(0, 15);
 
   const base: Product = {
     id: String(product.id).trim(),
@@ -133,7 +158,8 @@ function sanitizeProductPayload(product: Product, nowIso: string): Product {
     oldPrice,
     discount,
     stock,
-    inStock: stock > 0 && product.inStock !== false,
+    inStock: available,
+    disponible: available,
     rating: Number.isFinite(Number(product.rating)) ? Number(product.rating) : 4.9,
     reviewsCount: Number.isFinite(Number(product.reviewsCount)) ? Math.max(0, Math.round(Number(product.reviewsCount))) : 0,
     soldLabel: String(product.soldLabel || 'Nuevo ingreso').slice(0, 40),
@@ -145,7 +171,8 @@ function sanitizeProductPayload(product: Product, nowIso: string): Product {
             hex: String(c?.hex || '#18181B'),
           }))
         : [{ name: 'Negro', hex: '#18181B' }],
-    images: Array.isArray(product.images) ? product.images.filter((img) => typeof img === 'string').slice(0, 15) : [],
+    images: gallery,
+    imagenes: gallery,
     garmentType: product.garmentType || 'dress',
     isFlashSale: Boolean(product.isFlashSale),
     isBestSeller: Boolean(product.isBestSeller),
