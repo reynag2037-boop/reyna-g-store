@@ -24,6 +24,8 @@ import {
   isSafeHttpUrl,
   isSafeImageSrc,
 } from '../../utils/adminFormat';
+import { normalizeCategoryKey } from '../../services/adminFirestore';
+import { SearchableCombobox } from './SearchableCombobox';
 
 interface ProductFormModalProps {
   open: boolean;
@@ -94,8 +96,12 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   const [inlineBusy, setInlineBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const categoriesRef = useRef(categories);
+  categoriesRef.current = categories;
+
   useEffect(() => {
     if (!open) return;
+    const currentCategories = categoriesRef.current;
     setErrorMsg(null);
     setGalleryNote(null);
     setLinkInput('');
@@ -103,6 +109,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     setDragOverIdx(null);
     setShowNewCat(false);
     setShowNewSub(false);
+    setNewCatName('');
+    setNewSubName('');
 
     if (editingProduct) {
       setGallery(getProductImages(editingProduct));
@@ -111,7 +119,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setSku(editingProduct.sku || '');
       setDescription(editingProduct.description || '');
       setDisponible(isProductAvailable(editingProduct));
-      setCategory(editingProduct.category || categories[0]?.name || 'Mujer');
+      setCategory(editingProduct.category || currentCategories[0]?.name || 'Mujer');
       setSubcategory(editingProduct.subcategory || '');
       setCostPrice(
         typeof editingProduct.costPrice === 'number'
@@ -125,7 +133,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setSupplierUrl(editingProduct.supplierUrl || '');
       setSupplierPhone(editingProduct.supplierPhone || '');
     } else {
-      const defCat = categories[0]?.name || 'Mujer';
+      const defCat = currentCategories[0]?.name || 'Mujer';
       setGallery([]);
       setTagColor('#111318');
       setName('');
@@ -133,7 +141,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setDescription('');
       setDisponible(true);
       setCategory(defCat);
-      setSubcategory(categories[0]?.subcategories?.[0] || '');
+      setSubcategory(currentCategories[0]?.subcategories?.[0] || '');
       setCostPrice(0);
       setPrice(0);
       setOldPrice(0);
@@ -142,17 +150,48 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setSupplierUrl('');
       setSupplierPhone('');
     }
-  }, [open, editingProduct, categories]);
+  }, [open, editingProduct]);
 
   const activeCategoryObj = useMemo(
-    () => categories.find((c) => c.name.toLowerCase() === category.toLowerCase()) || null,
+    () =>
+      categories.find((c) => normalizeCategoryKey(c.name) === normalizeCategoryKey(category)) ||
+      null,
     [categories, category]
   );
 
-  const availableSubcategories = useMemo(
-    () => activeCategoryObj?.subcategories || [],
-    [activeCategoryObj]
-  );
+  const categoryOptions = useMemo(() => {
+    const result: string[] = [];
+    const seen = new Set<string>();
+    const add = (label: string) => {
+      const cleaned = (label || '').trim();
+      if (!cleaned) return;
+      const key = normalizeCategoryKey(cleaned);
+      if (seen.has(key)) return;
+      seen.add(key);
+      result.push(cleaned);
+    };
+    categories.forEach((c) => add(c.name));
+    if (category) add(category);
+    return result;
+  }, [categories, category]);
+
+  const availableSubcategories = useMemo(() => {
+    const generalKey = normalizeCategoryKey('General');
+    const noneKey = normalizeCategoryKey('Sin subcategoría');
+    const result: string[] = [];
+    const seen = new Set<string>();
+    const add = (label: string) => {
+      const cleaned = (label || '').trim();
+      if (!cleaned) return;
+      const key = normalizeCategoryKey(cleaned);
+      if (key === generalKey || key === noneKey || seen.has(key)) return;
+      seen.add(key);
+      result.push(cleaned);
+    };
+    (activeCategoryObj?.subcategories || []).forEach(add);
+    if (subcategory) add(subcategory);
+    return result;
+  }, [activeCategoryObj, subcategory]);
 
   if (!open) return null;
 
@@ -256,10 +295,11 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     setDragOverIdx(null);
   };
 
-  const handleAddCategory = async () => {
-    const trimmed = newCatName.trim();
+  const createCategoryAndSelect = async (rawName: string) => {
+    const trimmed = rawName.trim();
     if (!trimmed) return;
     setInlineBusy(true);
+    setErrorMsg(null);
     try {
       const created = await onCreateCategory(trimmed);
       setCategory(created.name);
@@ -273,14 +313,22 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     }
   };
 
-  const handleAddSubcategory = async () => {
-    const trimmed = newSubName.trim();
+  const createSubcategoryAndSelect = async (rawName: string) => {
+    const trimmed = rawName.trim();
     if (!trimmed) return;
+    const noneKey = normalizeCategoryKey('Sin subcategoría');
+    if (normalizeCategoryKey(trimmed) === noneKey) {
+      setSubcategory('');
+      setNewSubName('');
+      setShowNewSub(false);
+      return;
+    }
     setInlineBusy(true);
+    setErrorMsg(null);
     try {
       let targetCat = activeCategoryObj;
-      if (!targetCat && category) {
-        targetCat = await onCreateCategory(category);
+      if (!targetCat && category.trim()) {
+        targetCat = await onCreateCategory(category.trim());
       }
       if (targetCat) {
         await onCreateSubcategory(targetCat.id, trimmed);
@@ -293,6 +341,14 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     } finally {
       setInlineBusy(false);
     }
+  };
+
+  const handleAddCategory = async () => {
+    await createCategoryAndSelect(newCatName);
+  };
+
+  const handleAddSubcategory = async () => {
+    await createSubcategoryAndSelect(newSubName);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -652,39 +708,52 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                     Agregar
                   </button>
                 </div>
-                <select
+                <SearchableCombobox
                   value={category}
-                  onChange={(e) => {
-                    const next = e.target.value;
+                  options={categoryOptions}
+                  primaryLabel="Categorías disponibles"
+                  placeholder="Seleccionar categoría..."
+                  searchPlaceholder="Buscar o escribir categoría..."
+                  emptyLabel="No se encontraron categorías"
+                  createBusy={inlineBusy}
+                  onChange={(next) => {
                     setCategory(next);
-                    const found = categories.find((c) => c.name === next);
-                    setSubcategory(found?.subcategories?.[0] || '');
+                    const found = categories.find(
+                      (c) => normalizeCategoryKey(c.name) === normalizeCategoryKey(next)
+                    );
+                    const subKey = normalizeCategoryKey(subcategory);
+                    const keepSub =
+                      !subKey ||
+                      subKey === normalizeCategoryKey('General') ||
+                      (found?.subcategories || []).some(
+                        (s) => normalizeCategoryKey(s) === subKey
+                      );
+                    if (!keepSub) {
+                      setSubcategory(found?.subcategories?.[0] || '');
+                    }
                   }}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] bg-white px-3 text-xs font-medium text-[#111318] focus:border-[#111318] focus:outline-none"
-                >
-                  {categories.map((c) => (
-                    <option key={c.id} value={c.name}>
-                      {c.name}
-                    </option>
-                  ))}
-                  {category && !categories.some((c) => c.name === category) && (
-                    <option value={category}>{category}</option>
-                  )}
-                </select>
+                  onCreate={createCategoryAndSelect}
+                />
                 {showNewCat && (
                   <div className="mt-2 flex gap-1.5 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-2">
                     <input
                       type="text"
                       value={newCatName}
                       onChange={(e) => setNewCatName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleAddCategory();
+                        }
+                      }}
                       placeholder="Nueva categoría..."
-                      className="h-8 flex-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-xs focus:outline-none"
+                      className="h-8 flex-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-xs focus:border-[#111318] focus:outline-none"
                     />
                     <button
                       type="button"
                       disabled={inlineBusy}
                       onClick={handleAddCategory}
-                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#111318] px-3 text-[11px] font-semibold text-white"
+                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#111318] px-3 text-[11px] font-semibold text-white disabled:opacity-60"
                     >
                       <Check className="h-3 w-3" />
                       Crear
@@ -705,35 +774,43 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                     Agregar
                   </button>
                 </div>
-                <select
-                  value={subcategory}
-                  onChange={(e) => setSubcategory(e.target.value)}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5E7EB] bg-white px-3 text-xs font-medium text-[#111318] focus:border-[#111318] focus:outline-none"
-                >
-                  <option value="">Sin subcategoría</option>
-                  {availableSubcategories.map((sub) => (
-                    <option key={sub} value={sub}>
-                      {sub}
-                    </option>
-                  ))}
-                  {subcategory && !availableSubcategories.includes(subcategory) && (
-                    <option value={subcategory}>{subcategory}</option>
-                  )}
-                </select>
+                <SearchableCombobox
+                  value={subcategory || 'Sin subcategoría'}
+                  options={availableSubcategories}
+                  primaryLabel={category ? `Subcategorías de ${category}` : 'Subcategorías'}
+                  secondaryLabel="Otras opciones"
+                  secondaryOptions={['General', 'Sin subcategoría']}
+                  placeholder="Sin subcategoría"
+                  searchPlaceholder="Buscar o escribir subcategoría..."
+                  emptyLabel="No se encontraron subcategorías"
+                  createBusy={inlineBusy}
+                  onChange={(next) => {
+                    const isNone =
+                      normalizeCategoryKey(next) === normalizeCategoryKey('Sin subcategoría');
+                    setSubcategory(isNone ? '' : next);
+                  }}
+                  onCreate={createSubcategoryAndSelect}
+                />
                 {showNewSub && (
                   <div className="mt-2 flex gap-1.5 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-2">
                     <input
                       type="text"
                       value={newSubName}
                       onChange={(e) => setNewSubName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleAddSubcategory();
+                        }
+                      }}
                       placeholder="Nueva subcategoría..."
-                      className="h-8 flex-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-xs focus:outline-none"
+                      className="h-8 flex-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-xs focus:border-[#111318] focus:outline-none"
                     />
                     <button
                       type="button"
                       disabled={inlineBusy}
                       onClick={handleAddSubcategory}
-                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#111318] px-3 text-[11px] font-semibold text-white"
+                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#111318] px-3 text-[11px] font-semibold text-white disabled:opacity-60"
                     >
                       <Check className="h-3 w-3" />
                       Crear

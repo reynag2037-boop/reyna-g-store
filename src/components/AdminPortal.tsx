@@ -31,8 +31,11 @@ import {
   updateOrderStatusInFirestore,
 } from '../services/storeFirestore';
 import {
+  mergeCategories,
+  normalizeCategoryKey,
   persistAdminViewMode,
   saveCategoryToFirestore,
+  slugifyCategoryId,
   subscribeToCategories,
 } from '../services/adminFirestore';
 import {
@@ -233,6 +236,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
   const currency = storeSettings.currency || 'MXN';
 
+  // Always combine default base categories + Firestore custom categories + product categories (deduplicated)
+  const mergedCategories = useMemo(
+    () => mergeCategories(SEED_CATEGORIES, categories, products),
+    [categories, products]
+  );
+
   const pendingOrdersCount = useMemo(
     () => orders.filter((o) => o.status === 'Pendiente' || o.status === 'Procesando').length,
     [orders]
@@ -302,34 +311,51 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   };
 
   const handleCreateCategory = async (name: string): Promise<CategoryRecord> => {
-    const slug = name
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '');
+    const cleaned = name.trim();
+    if (!cleaned) {
+      throw new Error('Escribe un nombre para la categoría.');
+    }
+    const existing = mergedCategories.find(
+      (c) => normalizeCategoryKey(c.name) === normalizeCategoryKey(cleaned)
+    );
+    if (existing) {
+      return existing;
+    }
     const record: CategoryRecord = {
-      id: `cat-${slug || Date.now()}`,
-      name: name.trim(),
+      id: slugifyCategoryId(cleaned),
+      name: cleaned,
       subcategories: [],
     };
     await saveCategoryToFirestore(record);
-    setCategories((prev) => (prev.some((c) => c.id === record.id) ? prev : [...prev, record]));
+    setCategories((prev) => mergeCategories(SEED_CATEGORIES, [...prev, record]));
     showToast(`Categoría "${record.name}" creada.`);
     return record;
   };
 
   const handleCreateSubcategory = async (categoryId: string, subName: string) => {
-    const target = categories.find((c) => c.id === categoryId);
+    const cleaned = subName.trim();
+    if (!cleaned) return;
+    const target =
+      mergedCategories.find((c) => c.id === categoryId) ||
+      categories.find((c) => c.id === categoryId);
     if (!target) return;
-    if (target.subcategories.includes(subName)) return;
+    const alreadyExists = target.subcategories.some(
+      (sub) => normalizeCategoryKey(sub) === normalizeCategoryKey(cleaned)
+    );
+    if (alreadyExists) return;
     const updated: CategoryRecord = {
       ...target,
-      subcategories: [...target.subcategories, subName],
+      subcategories: [...target.subcategories, cleaned],
     };
     await saveCategoryToFirestore(updated);
-    setCategories((prev) => prev.map((c) => (c.id === categoryId ? updated : c)));
-    showToast(`Subcategoría "${subName}" agregada.`);
+    setCategories((prev) => {
+      const existsInPrev = prev.some((c) => c.id === updated.id);
+      const nextList = existsInPrev
+        ? prev.map((c) => (c.id === updated.id ? updated : c))
+        : [...prev, updated];
+      return mergeCategories(SEED_CATEGORIES, nextList);
+    });
+    showToast(`Subcategoría "${cleaned}" agregada.`);
   };
 
   const adminDisplayName = storeSettings.adminName || 'Reyna G';
@@ -808,7 +834,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           {activeSection === 'productos' && (
             <AdminProductsView
               products={products}
-              categories={categories}
+              categories={mergedCategories}
               currency={currency}
               viewMode={viewMode}
               globalSearch={globalSearch}
@@ -841,7 +867,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       <ProductFormModal
         open={productModalOpen}
         editingProduct={editingProduct}
-        categories={categories}
+        categories={mergedCategories}
         currency={currency}
         storeName={storeSettings.storeName || 'REYNA G'}
         onClose={() => setProductModalOpen(false)}

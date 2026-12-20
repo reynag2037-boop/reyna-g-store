@@ -8,8 +8,92 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, isFirebaseConfigured, OperationType } from '../firebase';
 import { CategoryRecord } from '../types/admin';
-import { AdminViewMode, StoreSettings } from '../types/store';
+import { AdminViewMode, Product, StoreSettings } from '../types/store';
 import { SEED_CATEGORIES } from '../data/adminSeed';
+
+export function normalizeCategoryKey(value: string): string {
+  return (value || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+export function slugifyCategoryId(name: string): string {
+  const slug = normalizeCategoryKey(name)
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  return `cat-${slug || Date.now()}`;
+}
+
+function appendUniqueStrings(target: string[], incoming: string[]): void {
+  const seen = new Set(target.map(normalizeCategoryKey));
+  for (const raw of incoming) {
+    const cleaned = (raw || '').trim();
+    if (!cleaned) continue;
+    const key = normalizeCategoryKey(cleaned);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    target.push(cleaned);
+  }
+}
+
+/**
+ * Combines default categories, Firestore categories, and categories found on
+ * loaded products into a single deduplicated list so base categories never disappear.
+ */
+export function mergeCategories(
+  defaults: CategoryRecord[],
+  firestoreItems: CategoryRecord[],
+  products: Product[] = []
+): CategoryRecord[] {
+  const map = new Map<string, CategoryRecord>();
+  const order: string[] = [];
+
+  const upsert = (cat: { id?: string; name: string; subcategories?: string[]; updatedAt?: string }) => {
+    const name = (cat.name || '').trim();
+    if (!name) return;
+    const key = normalizeCategoryKey(name);
+    if (!key) return;
+    const existing = map.get(key);
+    if (existing) {
+      const mergedSubs = [...existing.subcategories];
+      appendUniqueStrings(mergedSubs, Array.isArray(cat.subcategories) ? cat.subcategories : []);
+      map.set(key, {
+        ...existing,
+        // Preserve Firestore document id if present so updates target the real doc
+        id: existing.id || cat.id || slugifyCategoryId(name),
+        subcategories: mergedSubs,
+        updatedAt: cat.updatedAt || existing.updatedAt,
+      });
+    } else {
+      const subs: string[] = [];
+      appendUniqueStrings(subs, Array.isArray(cat.subcategories) ? cat.subcategories : []);
+      map.set(key, {
+        id: cat.id || slugifyCategoryId(name),
+        name,
+        subcategories: subs,
+        updatedAt: cat.updatedAt,
+      });
+      order.push(key);
+    }
+  };
+
+  // 1. Default base categories (always visible)
+  defaults.forEach(upsert);
+  // 2. Custom categories from Firestore
+  firestoreItems.forEach(upsert);
+  // 3. Any categories/subcategories already used in loaded products
+  products.forEach((p) => {
+    if (!p?.category?.trim()) return;
+    upsert({
+      name: p.category,
+      subcategories: p.subcategory?.trim() ? [p.subcategory] : [],
+    });
+  });
+
+  return order.map((key) => map.get(key)!);
+}
 
 export function subscribeToCategories(
   onData: (items: CategoryRecord[], fromFirestore: boolean) => void
@@ -35,7 +119,8 @@ export function subscribeToCategories(
           updatedAt: data.updatedAt,
         };
       });
-      onData(list, true);
+      // Always merge Firestore docs with default base categories
+      onData(mergeCategories(SEED_CATEGORIES, list), true);
     },
     () => {
       onData(SEED_CATEGORIES, false);

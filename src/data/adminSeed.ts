@@ -12,14 +12,14 @@ export const SEED_CATEGORIES: CategoryRecord[] = [
     subcategories: ['Camisas', 'Conjuntos', 'Pantalones', 'Polos', 'Chamarras'],
   },
   {
-    id: 'cat-ninos',
-    name: 'Niños',
-    subcategories: ['Conjuntos', 'Vestidos', 'Pantalones', 'Playeras'],
-  },
-  {
     id: 'cat-zapatos',
     name: 'Zapatos',
     subcategories: ['Zapatos', 'Tacones', 'Tenis', 'Botines', 'Sandalias'],
+  },
+  {
+    id: 'cat-ninos',
+    name: 'Niños',
+    subcategories: ['Conjuntos', 'Vestidos', 'Pantalones', 'Playeras'],
   },
   {
     id: 'cat-accesorios',
