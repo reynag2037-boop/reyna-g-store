@@ -9,7 +9,11 @@ import {
 import { db, handleFirestoreError, isFirebaseConfigured, OperationType } from '../firebase';
 import { CategoryRecord } from '../types/admin';
 import { AdminViewMode, Product, StoreSettings } from '../types/store';
-import { SEED_CATEGORIES } from '../data/adminSeed';
+import {
+  HOGAR_Y_COCINA_CATEGORY_NAME,
+  ROPA_DE_MUJER_CATEGORY_NAME,
+  SEED_CATEGORIES,
+} from '../data/adminSeed';
 
 export function normalizeCategoryKey(value: string): string {
   return (value || '')
@@ -17,6 +21,42 @@ export function normalizeCategoryKey(value: string): string {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
+}
+
+export function isRopaDeMujerCategory(name?: string): boolean {
+  const key = normalizeCategoryKey(name || '');
+  return key === normalizeCategoryKey(ROPA_DE_MUJER_CATEGORY_NAME) || key === 'mujer';
+}
+
+const ROPA_DE_MUJER_SUBCATEGORY_ALIASES: Record<string, string[]> = {
+  'vestidos de mujer': ['vestidos', 'vestido'],
+  'blusas y camisas para mujer': ['blusas', 'blusa', 'camisas', 'camisa'],
+  'pantalones para mujer': ['pantalones', 'pantalon'],
+  'set de dos piezas para mujer': ['conjuntos', 'conjunto', 'set'],
+  'faldas para mujer': ['faldas', 'falda'],
+  'abrigos y chaquetas de mujer': ['abrigos', 'abrigo', 'chaquetas', 'chaqueta', 'chamarras', 'chamarra'],
+  'jeans para mujer': ['jeans', 'mezclilla'],
+  'playeras de mujer': ['playeras', 'playera', 'camisetas', 'camiseta'],
+  'tops y playeras sin mangas de mujer': ['tops', 'top'],
+  'sueteres para mujer': ['sueteres', 'sueter'],
+  'sudaderas mujer': ['sudaderas', 'sudadera'],
+  'shorts para mujer': ['shorts', 'short'],
+  'blazers de mujer': ['blazers', 'blazer'],
+  'bodys para mujer': ['bodys', 'body'],
+  'monos para mujer': ['monos', 'mono'],
+};
+
+export function matchesRopaDeMujerSubcategory(
+  productSubcategory: string,
+  selectedSubcategory: string
+): boolean {
+  const prodKey = normalizeCategoryKey(productSubcategory);
+  const selKey = normalizeCategoryKey(selectedSubcategory);
+  if (!selKey || selKey === 'ver todo') return true;
+  if (prodKey === selKey) return true;
+  const aliases = ROPA_DE_MUJER_SUBCATEGORY_ALIASES[selKey];
+  if (aliases && aliases.includes(prodKey)) return true;
+  return false;
 }
 
 export function slugifyCategoryId(name: string): string {
@@ -81,14 +121,24 @@ export function mergeCategories(
 
   // 1. Default base categories (always visible)
   defaults.forEach(upsert);
-  // 2. Custom categories from Firestore
-  firestoreItems.forEach(upsert);
+  // 2. Custom categories from Firestore (map legacy "Mujer" onto "Ropa de mujer" without dropping data)
+  const hogarKey = normalizeCategoryKey(HOGAR_Y_COCINA_CATEGORY_NAME);
+  firestoreItems.forEach((cat) => {
+    if (isRopaDeMujerCategory(cat.name) && normalizeCategoryKey(cat.name) === 'mujer') {
+      // Skip legacy short subcategories from duplicating under Ropa de mujer
+      return;
+    }
+    upsert(cat);
+  });
   // 3. Any categories/subcategories already used in loaded products
   products.forEach((p) => {
     if (!p?.category?.trim()) return;
+    const isHogar = normalizeCategoryKey(p.category) === hogarKey;
+    const isMujer = isRopaDeMujerCategory(p.category);
     upsert({
-      name: p.category,
-      subcategories: p.subcategory?.trim() ? [p.subcategory] : [],
+      name: isMujer ? ROPA_DE_MUJER_CATEGORY_NAME : p.category,
+      // Keep Hogar y cocina & Ropa de mujer strictly to their official subcategories (+ custom ones saved in Firestore)
+      subcategories: !isHogar && !isMujer && p.subcategory?.trim() ? [p.subcategory] : [],
     });
   });
 

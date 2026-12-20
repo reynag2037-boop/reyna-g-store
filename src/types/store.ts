@@ -1,4 +1,4 @@
-export type StoreCategory = 'Mujer' | 'Hombre' | 'Niños' | 'Zapatos' | 'Accesorios';
+export type StoreCategory = 'Ropa de mujer' | 'Mujer' | 'Hombre' | 'Niños' | 'Zapatos' | 'Accesorios' | 'Hogar y cocina';
 export type StoreSubcategory = 'Vestidos' | 'Blusas' | 'Pantalones' | 'Conjuntos' | 'Zapatos' | 'Accesorios';
 export type GarmentType =
   | 'dress'
@@ -53,9 +53,34 @@ export interface Product {
   images: string[];
   imagenes?: string[];
   garmentType: GarmentType;
+  // Optional filter attributes for "Ropa de mujer"
+  temporada?: string;
+  tipoImpresion?: string;
+  elasticidadTela?: string;
+  transparencia?: string;
+  tipoCorte?: string;
+  estiloCuello?: string;
+  estampado?: string;
+  instruccionesCuidado?: string;
+  metodoTejido?: string;
   createdAt?: string;
   updatedAt?: string;
 }
+
+export type RopaDeMujerFilterKey =
+  | 'temporada'
+  | 'tipoImpresion'
+  | 'elasticidadTela'
+  | 'transparencia'
+  | 'tipoCorte'
+  | 'estiloCuello'
+  | 'estampado'
+  | 'instruccionesCuidado'
+  | 'metodoTejido';
+
+export type RopaDeMujerFilters = Partial<Record<RopaDeMujerFilterKey, string>> & {
+  minRating?: number;
+};
 
 export interface CartItem {
   key: string;

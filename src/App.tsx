@@ -11,21 +11,35 @@ import {
   MessageCircle,
 } from 'lucide-react';
 import { DEFAULT_STORE_SETTINGS, INITIAL_PRODUCTS } from './data/products';
-import { CartItem, Product, ProductColor, StoreCategory, StoreSettings } from './types/store';
+import {
+  HOGAR_Y_COCINA_CATEGORY_NAME,
+  HOGAR_Y_COCINA_SUBCATEGORIES,
+  ROPA_DE_MUJER_CATEGORY_NAME,
+  ROPA_DE_MUJER_FILTER_GROUPS,
+  ROPA_DE_MUJER_SUBCATEGORIES,
+  SEED_CATEGORIES,
+} from './data/adminSeed';
+import {
+  CartItem,
+  Product,
+  ProductColor,
+  RopaDeMujerFilters,
+  StoreSettings,
+} from './types/store';
+import { CategoryRecord } from './types/admin';
 import { subscribeToProducts, subscribeToStoreSettings } from './services/storeFirestore';
+import {
+  isRopaDeMujerCategory,
+  matchesRopaDeMujerSubcategory,
+  mergeCategories,
+  normalizeCategoryKey,
+  subscribeToCategories,
+} from './services/adminFirestore';
 import { ProductCard } from './components/ProductCard';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { CartDrawer } from './components/CartDrawer';
 import { AdminPortal } from './components/AdminPortal';
-
-const CATEGORIES: Array<'Todo' | StoreCategory> = [
-  'Todo',
-  'Mujer',
-  'Hombre',
-  'Niños',
-  'Zapatos',
-  'Accesorios',
-];
+import { WomenFilterBar } from './components/WomenFilterBar';
 
 const COLOR_FILTERS = [
   { label: 'Todos', match: '' },
@@ -68,8 +82,12 @@ export default function App() {
   const [cart, setCart] = useState<CartItem[]>([]);
 
   // Storefront UI state
+  const [firestoreCategories, setFirestoreCategories] = useState<CategoryRecord[]>(SEED_CATEGORIES);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeCategory, setActiveCategory] = useState<'Todo' | StoreCategory>('Todo');
+  const [activeCategory, setActiveCategory] = useState<string>('Todo');
+  const [activeSubcategory, setActiveSubcategory] = useState<string>('Ver todo');
+  const [subcategorySearch, setSubcategorySearch] = useState<string>('');
+  const [womenFilters, setWomenFilters] = useState<RopaDeMujerFilters>({});
   const [selectedSizeFilter, setSelectedSizeFilter] = useState<string>('Todas');
   const [selectedColorFilter, setSelectedColorFilter] = useState<string>('');
   const [priceRange, setPriceRange] = useState<'all' | 'under500' | '500to800' | 'over800'>('all');
@@ -111,11 +129,54 @@ export default function App() {
         setProducts(list);
       }
     });
+    const unsubCategories = subscribeToCategories((list) => {
+      setFirestoreCategories(list);
+    });
     return () => {
       unsubSettings();
       unsubProducts();
+      unsubCategories();
     };
   }, [isAdminRoute]);
+
+  const mergedStoreCategories = useMemo(
+    () => mergeCategories(SEED_CATEGORIES, firestoreCategories, products),
+    [firestoreCategories, products]
+  );
+
+  const storeCategoryNames = useMemo(
+    () => ['Todo', ...mergedStoreCategories.map((c) => c.name)],
+    [mergedStoreCategories]
+  );
+
+  const isHogarActive =
+    normalizeCategoryKey(activeCategory) === normalizeCategoryKey(HOGAR_Y_COCINA_CATEGORY_NAME);
+  const isRopaDeMujerActive = isRopaDeMujerCategory(activeCategory);
+  const hasSubcategoryBar = isHogarActive || isRopaDeMujerActive;
+
+  const activeCategorySubcategories = useMemo(() => {
+    if (!hasSubcategoryBar) return [];
+    const targetName = isHogarActive ? HOGAR_Y_COCINA_CATEGORY_NAME : ROPA_DE_MUJER_CATEGORY_NAME;
+    const fallbackList = isHogarActive
+      ? HOGAR_Y_COCINA_SUBCATEGORIES
+      : ROPA_DE_MUJER_SUBCATEGORIES;
+    const matched = mergedStoreCategories.find(
+      (c) => normalizeCategoryKey(c.name) === normalizeCategoryKey(targetName)
+    );
+    const list = matched?.subcategories?.length ? matched.subcategories : fallbackList;
+    const generalKey = normalizeCategoryKey('General');
+    const noneKey = normalizeCategoryKey('Sin subcategoría');
+    return list.filter((sub) => {
+      const key = normalizeCategoryKey(sub);
+      return key !== generalKey && key !== noneKey;
+    });
+  }, [hasSubcategoryBar, isHogarActive, mergedStoreCategories]);
+
+  const visibleSubcategories = useMemo(() => {
+    const q = normalizeCategoryKey(subcategorySearch);
+    if (!q) return activeCategorySubcategories;
+    return activeCategorySubcategories.filter((sub) => normalizeCategoryKey(sub).includes(q));
+  }, [activeCategorySubcategories, subcategorySearch]);
 
   // Keep page <title> synced with storeName from Firebase
   useEffect(() => {
@@ -207,7 +268,37 @@ export default function App() {
     const colorRegex = selectedColorFilter ? new RegExp(selectedColorFilter, 'i') : null;
 
     const list = products.filter((p) => {
-      if (activeCategory !== 'Todo' && p.category !== activeCategory) return false;
+      if (activeCategory !== 'Todo') {
+        if (isRopaDeMujerActive) {
+          if (!isRopaDeMujerCategory(p.category)) return false;
+        } else if (normalizeCategoryKey(p.category) !== normalizeCategoryKey(activeCategory)) {
+          return false;
+        }
+      }
+      if (isHogarActive && activeSubcategory !== 'Ver todo') {
+        if (normalizeCategoryKey(p.subcategory) !== normalizeCategoryKey(activeSubcategory)) {
+          return false;
+        }
+      }
+      if (isRopaDeMujerActive && activeSubcategory !== 'Ver todo') {
+        if (!matchesRopaDeMujerSubcategory(p.subcategory, activeSubcategory)) {
+          return false;
+        }
+      }
+      if (isRopaDeMujerActive) {
+        for (const group of ROPA_DE_MUJER_FILTER_GROUPS) {
+          const wanted = womenFilters[group.key];
+          if (wanted) {
+            const actual = p[group.key] || '';
+            if (normalizeCategoryKey(actual) !== normalizeCategoryKey(wanted)) {
+              return false;
+            }
+          }
+        }
+        if (womenFilters.minRating && (Number(p.rating) || 0) < womenFilters.minRating) {
+          return false;
+        }
+      }
       if (selectedSizeFilter !== 'Todas' && !p.sizes.includes(selectedSizeFilter)) return false;
       if (colorRegex && !p.colors.some((c) => colorRegex.test(c.name))) return false;
       if (priceRange === 'under500' && p.price > 500) return false;
@@ -224,7 +315,19 @@ export default function App() {
     if (sortBy === 'price-desc') return [...list].sort((a, b) => b.price - a.price);
     if (sortBy === 'discount') return [...list].sort((a, b) => b.discount - a.discount);
     return list;
-  }, [products, activeCategory, selectedSizeFilter, selectedColorFilter, priceRange, searchQuery, sortBy]);
+  }, [
+    products,
+    activeCategory,
+    isHogarActive,
+    isRopaDeMujerActive,
+    activeSubcategory,
+    womenFilters,
+    selectedSizeFilter,
+    selectedColorFilter,
+    priceRange,
+    searchQuery,
+    sortBy,
+  ]);
 
   const flashProducts = useMemo(
     () => products.filter((p) => p.isFlashSale).slice(0, 4),
@@ -252,8 +355,14 @@ export default function App() {
 
   // --- Public Customer Storefront (Zero admin buttons, links, or login) ---
   const totalCartItems = cart.reduce((sum, i) => sum + i.quantity, 0);
+  const hasWomenAttrFilters =
+    Boolean(womenFilters.minRating) ||
+    ROPA_DE_MUJER_FILTER_GROUPS.some((g) => Boolean(womenFilters[g.key]));
+
   const hasActiveFilters =
     activeCategory !== 'Todo' ||
+    activeSubcategory !== 'Ver todo' ||
+    hasWomenAttrFilters ||
     selectedSizeFilter !== 'Todas' ||
     selectedColorFilter !== '' ||
     priceRange !== 'all' ||
@@ -261,6 +370,9 @@ export default function App() {
 
   const resetFilters = () => {
     setActiveCategory('Todo');
+    setActiveSubcategory('Ver todo');
+    setSubcategorySearch('');
+    setWomenFilters({});
     setSelectedSizeFilter('Todas');
     setSelectedColorFilter('');
     setPriceRange('all');
@@ -375,16 +487,21 @@ export default function App() {
         {/* Category Navigation Strip */}
         <nav aria-label={`Categorías ${storeSettings.storeName}`} className="border-t border-zinc-100 bg-white">
           <div className="scrollbar-none mx-auto flex max-w-7xl items-center gap-6 overflow-x-auto px-4 py-2.5 sm:px-6">
-            {CATEGORIES.map((cat) => (
+            {storeCategoryNames.map((cat) => (
               <button
                 key={cat}
                 type="button"
                 onClick={() => {
                   setActiveCategory(cat);
+                  setActiveSubcategory('Ver todo');
+                  setSubcategorySearch('');
+                  if (!isRopaDeMujerCategory(cat)) {
+                    setWomenFilters({});
+                  }
                   document.getElementById('catalogo')?.scrollIntoView({ behavior: 'smooth' });
                 }}
                 className={`border-b-2 pb-1 text-xs font-bold tracking-wide transition-colors whitespace-nowrap shrink-0 sm:text-sm ${
-                  activeCategory === cat
+                  normalizeCategoryKey(activeCategory) === normalizeCategoryKey(cat)
                     ? 'border-black text-black'
                     : 'border-transparent text-zinc-500 hover:text-black'
                 }`}
@@ -594,6 +711,8 @@ export default function App() {
               <h2 className="font-display text-xl font-extrabold tracking-tight sm:text-2xl">
                 {activeCategory === 'Todo'
                   ? `Todo el Catálogo ${storeSettings.storeName}`
+                  : hasSubcategoryBar && activeSubcategory !== 'Ver todo'
+                  ? `${activeCategory} · ${activeSubcategory}`
                   : `Colección ${activeCategory}`}
               </h2>
               <p className="text-xs text-zinc-500 tabular-nums">
@@ -624,6 +743,83 @@ export default function App() {
               </select>
             </div>
           </div>
+
+          {/* Subcategory Filter Bar (Hogar y cocina & Ropa de mujer) */}
+          {hasSubcategoryBar && (
+            <div className="mt-4 border border-zinc-200 bg-white p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-700">
+                  Subcategorías de {isHogarActive ? HOGAR_Y_COCINA_CATEGORY_NAME : ROPA_DE_MUJER_CATEGORY_NAME}
+                </span>
+                <div className="relative w-full sm:w-64">
+                  <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-zinc-400" />
+                  <input
+                    type="search"
+                    value={subcategorySearch}
+                    onChange={(e) => setSubcategorySearch(e.target.value)}
+                    placeholder="Buscar subcategoría..."
+                    className="h-8 w-full border border-zinc-300 bg-zinc-50 pl-8 pr-7 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-black focus:bg-white focus:outline-none"
+                  />
+                  {subcategorySearch && (
+                    <button
+                      type="button"
+                      onClick={() => setSubcategorySearch('')}
+                      aria-label="Limpiar búsqueda de subcategoría"
+                      className="absolute right-2 top-2 text-zinc-400 hover:text-black"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="mt-3 flex max-h-48 flex-wrap gap-1.5 overflow-y-auto pr-1 sm:max-h-none">
+                <button
+                  type="button"
+                  onClick={() => setActiveSubcategory('Ver todo')}
+                  className={`h-8 border px-3 text-xs font-bold transition-colors whitespace-nowrap ${
+                    activeSubcategory === 'Ver todo'
+                      ? 'border-black bg-black text-white'
+                      : 'border-zinc-300 bg-white text-zinc-800 hover:border-black'
+                  }`}
+                >
+                  Ver todo
+                </button>
+                {visibleSubcategories.map((sub) => {
+                  const isActive =
+                    normalizeCategoryKey(activeSubcategory) === normalizeCategoryKey(sub);
+                  return (
+                    <button
+                      key={sub}
+                      type="button"
+                      onClick={() => setActiveSubcategory(sub)}
+                      className={`h-8 border px-3 text-xs font-medium transition-colors whitespace-nowrap ${
+                        isActive
+                          ? 'border-black bg-black font-bold text-white'
+                          : 'border-zinc-300 bg-zinc-50 text-zinc-700 hover:border-black hover:bg-white'
+                      }`}
+                    >
+                      {sub}
+                    </button>
+                  );
+                })}
+                {visibleSubcategories.length === 0 && (
+                  <p className="py-1.5 text-xs text-zinc-500">
+                    No hay subcategorías que coincidan con &quot;{subcategorySearch}&quot;.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Temu-style Horizontal Filter Bar for "Ropa de mujer" */}
+          {isRopaDeMujerActive && (
+            <WomenFilterBar
+              filters={womenFilters}
+              resultCount={filteredProducts.length}
+              onChange={setWomenFilters}
+              onReset={() => setWomenFilters({})}
+            />
+          )}
 
           {/* Filter Toolbar */}
           <div
@@ -718,10 +914,10 @@ export default function App() {
           {filteredProducts.length === 0 ? (
             <div className="mt-8 border border-dashed border-zinc-300 py-14 text-center">
               <p className="font-display text-lg font-bold text-zinc-900">
-                No encontramos prendas con esos filtros
+                No encontramos productos con esos filtros
               </p>
               <p className="mt-1 text-xs text-zinc-500">
-                Prueba quitando algún filtro de color, talla o búsqueda.
+                Prueba cambiando la subcategoría, búsqueda u otro filtro.
               </p>
               <button
                 type="button"

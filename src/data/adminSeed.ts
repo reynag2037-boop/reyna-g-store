@@ -1,10 +1,218 @@
 import { CategoryRecord } from '../types/admin';
+import { RopaDeMujerFilterKey } from '../types/store';
+
+export const ROPA_DE_MUJER_CATEGORY_NAME = 'Ropa de mujer';
+
+export const ROPA_DE_MUJER_SUBCATEGORIES: string[] = [
+  'Playeras de mujer',
+  'Vestidos de mujer',
+  'Blusas y camisas para mujer',
+  'Set de dos piezas para mujer',
+  'Pantalones para mujer',
+  'Tops y playeras sin mangas de mujer',
+  'Jeans para mujer',
+  'Abrigos y chaquetas de mujer',
+  'Ropa deportiva para mujer',
+  'Suéteres para mujer',
+  'Faldas para mujer',
+  'Monos para mujer',
+  'Bodys para mujer',
+  'Shorts para mujer',
+  'Sudaderas mujer',
+  'Shorts de mezclilla para mujer',
+  'Ropa para eventos de boda de mujer',
+  'Uniformes de trabajo de mujer',
+  'Mezclilla para mujer',
+  'Blazers de mujer',
+  'Ropa de maternidad',
+  'Pantalones ajustados de mujer',
+  'Faldas de mezclilla de mujer',
+  'Sudaderas deportivas',
+  'Chamarras y chalecos de mezclilla de mujer',
+  'Disfraces cosplay de mujer',
+  'Ropa tradicional y cultural para mujer',
+];
+
+export interface WomenFilterGroup {
+  key: RopaDeMujerFilterKey;
+  label: string;
+  options: string[];
+}
+
+export const ROPA_DE_MUJER_FILTER_GROUPS: WomenFilterGroup[] = [
+  {
+    key: 'temporada',
+    label: 'Temporada',
+    options: ['Primavera', 'Verano', 'Otoño', 'Invierno', 'Todo el año'],
+  },
+  {
+    key: 'tipoImpresion',
+    label: 'Tipo de impresión',
+    options: [
+      'Estampado aleatorio',
+      'Sin estampado',
+      'Impresión de posicionamiento',
+      'Sin impresión',
+      'Impresión de estampado',
+      'Estampado completo',
+    ],
+  },
+  {
+    key: 'elasticidadTela',
+    label: 'Elasticidad de la tela',
+    options: ['Microelasticidad', 'Sin elasticidad', 'Elasticidad media', 'Alta elasticidad'],
+  },
+  {
+    key: 'transparencia',
+    label: 'Escarpado / Transparencia',
+    options: ['No', 'Semitransparente', 'Transparente'],
+  },
+  {
+    key: 'tipoCorte',
+    label: 'Tipo / Corte',
+    options: [
+      'Forma pendular',
+      'Ceñido',
+      'Ajustado',
+      'Vestido halter',
+      'Recto',
+      'Ajustado y suelto',
+      'Skater',
+      'Entallado en la cintura',
+      'Destalonado',
+      'Camisa',
+      'Lápiz',
+      'Falda de tubo',
+      'Top de tubo',
+      'Chaleco',
+      'Vestido pinafore',
+      'Camiseta',
+      'Vestido de suéter',
+      'Sudadera para entrenamiento',
+      'Sun',
+      'Vestido',
+      'Vestidos de noche',
+    ],
+  },
+  {
+    key: 'estiloCuello',
+    label: 'Estilo de cuello',
+    options: [
+      'Cuello redondo',
+      'Cuello en V',
+      'Sin tirantes',
+      'Cuello fuera del hombro/un solo hombro',
+      'Cuello cuadrado',
+      'Solapa',
+      'Cuello halter',
+      'Top de tirantes',
+      'Cuello alto',
+      'Cuello cruzado',
+      'Un hombro',
+      'Cuello asimétrico',
+      'Cuello mandarín',
+      'Cuello en V profundo',
+      'Sin cuello',
+      'Capucha',
+      'Cuello con cuello',
+      'Cuello barco',
+      'Crew',
+      'Cuello drapeado',
+      'Cuello polo',
+    ],
+  },
+  {
+    key: 'estampado',
+    label: 'Estampado',
+    options: [
+      'Color liso',
+      'Dibujo',
+      'Todo estampado',
+      'Floral',
+      'Florido',
+      'Lunares',
+      'Patrones geométricos',
+      'Impreso',
+      'Diseño de mármol',
+      'A rayas',
+      'Flor ditsy',
+      'Emparchado',
+      'Teñido',
+      'Cuadriculado',
+      'Plantas',
+      'Plaid',
+      'Leopard',
+      'Estampado de cachemira',
+      'Bordado',
+      'Letras',
+      'Tartan',
+      'Ombré',
+    ],
+  },
+  {
+    key: 'instruccionesCuidado',
+    label: 'Instrucciones de cuidado',
+    options: [
+      'Lavar a máquina con agua fría',
+      'Lavar a mano',
+      'Lavado en seco',
+      'No lavar/No blanquear',
+    ],
+  },
+  {
+    key: 'metodoTejido',
+    label: 'Método de tejido',
+    options: ['Tela tejida', 'Tejido', 'Tela no tejida', 'Materiales no textiles'],
+  },
+];
+
+export const ROPA_DE_MUJER_REVIEW_OPTIONS: Array<{ label: string; minRating: number }> = [
+  { label: '4 estrellas y más', minRating: 4 },
+  { label: '3 estrellas y más', minRating: 3 },
+];
+
+export const HOGAR_Y_COCINA_CATEGORY_NAME = 'Hogar y cocina';
+
+export const HOGAR_Y_COCINA_SUBCATEGORIES: string[] = [
+  'Decoración del hogar',
+  'Ropa de cama',
+  'Utensilios de cocina',
+  'Organización del hogar',
+  'Organización de cocina',
+  'Cojines y decoración de sofá',
+  'Lavandería y accesorios',
+  'Eventos y fiestas',
+  'Decoración de temporada',
+  'Baño',
+  'Comedor y entretenimiento',
+  'Toallas y cortinas de ducha',
+  'Ventanas y cortinas',
+  'Iluminación y accesorios',
+  'Tapetes y alfombras',
+  'Manteles y paños de cocina',
+  'Sartenes y ollas',
+  'Cristalería y copas',
+  'Suministros de limpieza',
+  'Utensilios para hornear',
+  'Cobijas',
+  'Arte mural',
+  'Climatización',
+  'Cafetería',
+  'Electrodomésticos chicos',
+  'Termos y vasos portátiles',
+  'Artículos del hogar para niños',
+  'Aspiradoras y cuidado de pisos',
+  'Catering y desechables',
+  'Humidificadores',
+  'Licorería',
+  'Planchas y vaporizadores',
+];
 
 export const SEED_CATEGORIES: CategoryRecord[] = [
   {
-    id: 'cat-mujer',
-    name: 'Mujer',
-    subcategories: ['Vestidos', 'Blusas', 'Pantalones', 'Conjuntos', 'Faldas', 'Abrigos'],
+    id: 'cat-ropa-de-mujer',
+    name: ROPA_DE_MUJER_CATEGORY_NAME,
+    subcategories: [...ROPA_DE_MUJER_SUBCATEGORIES],
   },
   {
     id: 'cat-hombre',
@@ -25,5 +233,10 @@ export const SEED_CATEGORIES: CategoryRecord[] = [
     id: 'cat-accesorios',
     name: 'Accesorios',
     subcategories: ['Accesorios', 'Bolsos', 'Joyería', 'Lentes', 'Cinturones'],
+  },
+  {
+    id: 'cat-hogar-y-cocina',
+    name: HOGAR_Y_COCINA_CATEGORY_NAME,
+    subcategories: [...HOGAR_Y_COCINA_SUBCATEGORIES],
   },
 ];

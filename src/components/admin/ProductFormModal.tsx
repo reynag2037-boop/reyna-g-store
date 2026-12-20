@@ -13,7 +13,7 @@ import {
   Star,
   GripVertical,
 } from 'lucide-react';
-import { CurrencyCode, GarmentType, Product } from '../../types/store';
+import { CurrencyCode, GarmentType, Product, RopaDeMujerFilterKey } from '../../types/store';
 import { CategoryRecord } from '../../types/admin';
 import {
   compressImageToDataUrl,
@@ -24,7 +24,17 @@ import {
   isSafeHttpUrl,
   isSafeImageSrc,
 } from '../../utils/adminFormat';
-import { normalizeCategoryKey } from '../../services/adminFirestore';
+import {
+  isRopaDeMujerCategory,
+  normalizeCategoryKey,
+} from '../../services/adminFirestore';
+import {
+  HOGAR_Y_COCINA_CATEGORY_NAME,
+  HOGAR_Y_COCINA_SUBCATEGORIES,
+  ROPA_DE_MUJER_CATEGORY_NAME,
+  ROPA_DE_MUJER_FILTER_GROUPS,
+  ROPA_DE_MUJER_SUBCATEGORIES,
+} from '../../data/adminSeed';
 import { SearchableCombobox } from './SearchableCombobox';
 
 interface ProductFormModalProps {
@@ -73,6 +83,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   // 2. Categoría y subcategoría
   const [category, setCategory] = useState('');
   const [subcategory, setSubcategory] = useState('');
+  // 2b. Atributos opcionales de "Ropa de mujer"
+  const [womenAttrs, setWomenAttrs] = useState<Partial<Record<RopaDeMujerFilterKey, string>>>({});
 
   // 3. Precios (MXN)
   const [costPrice, setCostPrice] = useState<number>(0);
@@ -119,8 +131,20 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setSku(editingProduct.sku || '');
       setDescription(editingProduct.description || '');
       setDisponible(isProductAvailable(editingProduct));
-      setCategory(editingProduct.category || currentCategories[0]?.name || 'Mujer');
+      const rawCat = editingProduct.category || currentCategories[0]?.name || ROPA_DE_MUJER_CATEGORY_NAME;
+      setCategory(isRopaDeMujerCategory(rawCat) ? ROPA_DE_MUJER_CATEGORY_NAME : rawCat);
       setSubcategory(editingProduct.subcategory || '');
+      setWomenAttrs({
+        temporada: editingProduct.temporada || '',
+        tipoImpresion: editingProduct.tipoImpresion || '',
+        elasticidadTela: editingProduct.elasticidadTela || '',
+        transparencia: editingProduct.transparencia || '',
+        tipoCorte: editingProduct.tipoCorte || '',
+        estiloCuello: editingProduct.estiloCuello || '',
+        estampado: editingProduct.estampado || '',
+        instruccionesCuidado: editingProduct.instruccionesCuidado || '',
+        metodoTejido: editingProduct.metodoTejido || '',
+      });
       setCostPrice(
         typeof editingProduct.costPrice === 'number'
           ? editingProduct.costPrice
@@ -133,7 +157,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setSupplierUrl(editingProduct.supplierUrl || '');
       setSupplierPhone(editingProduct.supplierPhone || '');
     } else {
-      const defCat = currentCategories[0]?.name || 'Mujer';
+      const defCat = currentCategories[0]?.name || ROPA_DE_MUJER_CATEGORY_NAME;
       setGallery([]);
       setTagColor('#111318');
       setName('');
@@ -142,6 +166,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setDisponible(true);
       setCategory(defCat);
       setSubcategory(currentCategories[0]?.subcategories?.[0] || '');
+      setWomenAttrs({});
       setCostPrice(0);
       setPrice(0);
       setOldPrice(0);
@@ -175,6 +200,11 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     return result;
   }, [categories, category]);
 
+  const isHogarYCocina =
+    normalizeCategoryKey(category) === normalizeCategoryKey(HOGAR_Y_COCINA_CATEGORY_NAME);
+  const isRopaMujer = isRopaDeMujerCategory(category);
+  const isStrictSubcategoryList = isHogarYCocina || isRopaMujer;
+
   const availableSubcategories = useMemo(() => {
     const generalKey = normalizeCategoryKey('General');
     const noneKey = normalizeCategoryKey('Sin subcategoría');
@@ -188,10 +218,19 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       seen.add(key);
       result.push(cleaned);
     };
-    (activeCategoryObj?.subcategories || []).forEach(add);
-    if (subcategory) add(subcategory);
+    const sourceSubs = isHogarYCocina
+      ? activeCategoryObj?.subcategories?.length
+        ? activeCategoryObj.subcategories
+        : HOGAR_Y_COCINA_SUBCATEGORIES
+      : isRopaMujer
+      ? activeCategoryObj?.subcategories?.length
+        ? activeCategoryObj.subcategories
+        : ROPA_DE_MUJER_SUBCATEGORIES
+      : activeCategoryObj?.subcategories || [];
+    sourceSubs.forEach(add);
+    if (!isStrictSubcategoryList && subcategory) add(subcategory);
     return result;
-  }, [activeCategoryObj, subcategory]);
+  }, [activeCategoryObj, isHogarYCocina, isRopaMujer, isStrictSubcategoryList, subcategory]);
 
   if (!open) return null;
 
@@ -372,7 +411,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         sku: sku.trim() || generateSku(category),
         name: name.trim(),
         brand: editingProduct?.brand || storeName || 'REYNA G',
-        category: category.trim() || 'Mujer',
+        category: category.trim() || ROPA_DE_MUJER_CATEGORY_NAME,
         subcategory: subcategory.trim() || 'General',
         description: description.trim(),
         price: safePrice,
@@ -398,6 +437,19 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         images: cleanGallery,
         imagenes: cleanGallery,
         garmentType,
+        ...(isRopaMujer
+          ? {
+              temporada: womenAttrs.temporada?.trim() || undefined,
+              tipoImpresion: womenAttrs.tipoImpresion?.trim() || undefined,
+              elasticidadTela: womenAttrs.elasticidadTela?.trim() || undefined,
+              transparencia: womenAttrs.transparencia?.trim() || undefined,
+              tipoCorte: womenAttrs.tipoCorte?.trim() || undefined,
+              estiloCuello: womenAttrs.estiloCuello?.trim() || undefined,
+              estampado: womenAttrs.estampado?.trim() || undefined,
+              instruccionesCuidado: womenAttrs.instruccionesCuidado?.trim() || undefined,
+              metodoTejido: womenAttrs.metodoTejido?.trim() || undefined,
+            }
+          : {}),
         isFlashSale: editingProduct?.isFlashSale ?? false,
         isBestSeller: editingProduct?.isBestSeller ?? false,
         isNew: editingProduct?.isNew ?? true,
@@ -718,18 +770,29 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                   createBusy={inlineBusy}
                   onChange={(next) => {
                     setCategory(next);
+                    const nextIsHogar =
+                      normalizeCategoryKey(next) ===
+                      normalizeCategoryKey(HOGAR_Y_COCINA_CATEGORY_NAME);
+                    const nextIsMujer = isRopaDeMujerCategory(next);
                     const found = categories.find(
                       (c) => normalizeCategoryKey(c.name) === normalizeCategoryKey(next)
                     );
                     const subKey = normalizeCategoryKey(subcategory);
-                    const keepSub =
-                      !subKey ||
-                      subKey === normalizeCategoryKey('General') ||
-                      (found?.subcategories || []).some(
-                        (s) => normalizeCategoryKey(s) === subKey
-                      );
-                    if (!keepSub) {
-                      setSubcategory(found?.subcategories?.[0] || '');
+                    const existsInNext = (found?.subcategories || []).some(
+                      (s) => normalizeCategoryKey(s) === subKey
+                    );
+                    if (nextIsHogar || nextIsMujer) {
+                      if (!existsInNext) {
+                        setSubcategory('');
+                      }
+                    } else {
+                      const keepSub =
+                        !subKey ||
+                        subKey === normalizeCategoryKey('General') ||
+                        existsInNext;
+                      if (!keepSub) {
+                        setSubcategory(found?.subcategories?.[0] || '');
+                      }
                     }
                   }}
                   onCreate={createCategoryAndSelect}
@@ -775,12 +838,12 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                   </button>
                 </div>
                 <SearchableCombobox
-                  value={subcategory || 'Sin subcategoría'}
+                  value={isStrictSubcategoryList ? subcategory : subcategory || 'Sin subcategoría'}
                   options={availableSubcategories}
                   primaryLabel={category ? `Subcategorías de ${category}` : 'Subcategorías'}
-                  secondaryLabel="Otras opciones"
-                  secondaryOptions={['General', 'Sin subcategoría']}
-                  placeholder="Sin subcategoría"
+                  secondaryLabel={isStrictSubcategoryList ? undefined : 'Otras opciones'}
+                  secondaryOptions={isStrictSubcategoryList ? [] : ['General', 'Sin subcategoría']}
+                  placeholder={isStrictSubcategoryList ? 'Seleccionar subcategoría...' : 'Sin subcategoría'}
                   searchPlaceholder="Buscar o escribir subcategoría..."
                   emptyLabel="No se encontraron subcategorías"
                   createBusy={inlineBusy}
@@ -820,6 +883,49 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
               </div>
             </div>
           </section>
+
+          {/* 2b. Atributos y filtros (Ropa de mujer, opcional) */}
+          {isRopaMujer && (
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F3F4F6] pb-2">
+                <h3 className="font-display text-sm font-bold text-[#111318]">
+                  2b. Atributos de filtro — Ropa de mujer (opcional)
+                </h3>
+                <span className="text-[11px] text-[#6B7280]">
+                  Ayudan a filtrar en tu tienda online
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {ROPA_DE_MUJER_FILTER_GROUPS.map((group) => {
+                  const val = womenAttrs[group.key] || '';
+                  return (
+                    <div key={group.key}>
+                      <label className="block text-xs font-semibold text-[#374151]">
+                        {group.label}
+                      </label>
+                      <SearchableCombobox
+                        value={val}
+                        options={group.options}
+                        secondaryLabel="Limpiar"
+                        secondaryOptions={val ? ['Sin especificar'] : []}
+                        placeholder="Sin especificar"
+                        searchPlaceholder={`Buscar ${group.label.toLowerCase()}...`}
+                        emptyLabel="Sin coincidencias"
+                        onChange={(next) => {
+                          const cleared =
+                            normalizeCategoryKey(next) === normalizeCategoryKey('Sin especificar');
+                          setWomenAttrs((prev) => ({
+                            ...prev,
+                            [group.key]: cleared ? '' : next,
+                          }));
+                        }}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           {/* 3. Precios (MXN) */}
           <section className="space-y-4">

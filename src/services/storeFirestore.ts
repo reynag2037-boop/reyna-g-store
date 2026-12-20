@@ -196,6 +196,15 @@ function sanitizeProductPayload(product: Product, nowIso: string): Product {
   if (product.supplierPhone) base.supplierPhone = String(product.supplierPhone).slice(0, 40);
   if (product.tagColor) base.tagColor = String(product.tagColor).slice(0, 20);
   if (product.status) base.status = String(product.status).slice(0, 40);
+  if (product.temporada?.trim()) base.temporada = String(product.temporada).trim().slice(0, 80);
+  if (product.tipoImpresion?.trim()) base.tipoImpresion = String(product.tipoImpresion).trim().slice(0, 80);
+  if (product.elasticidadTela?.trim()) base.elasticidadTela = String(product.elasticidadTela).trim().slice(0, 80);
+  if (product.transparencia?.trim()) base.transparencia = String(product.transparencia).trim().slice(0, 80);
+  if (product.tipoCorte?.trim()) base.tipoCorte = String(product.tipoCorte).trim().slice(0, 80);
+  if (product.estiloCuello?.trim()) base.estiloCuello = String(product.estiloCuello).trim().slice(0, 80);
+  if (product.estampado?.trim()) base.estampado = String(product.estampado).trim().slice(0, 80);
+  if (product.instruccionesCuidado?.trim()) base.instruccionesCuidado = String(product.instruccionesCuidado).trim().slice(0, 120);
+  if (product.metodoTejido?.trim()) base.metodoTejido = String(product.metodoTejido).trim().slice(0, 80);
 
   return base;
 }

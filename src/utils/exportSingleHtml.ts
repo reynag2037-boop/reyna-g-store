@@ -89,7 +89,7 @@ export function downloadSingleHtmlStore(products: Product[]) {
 
   <script>
     const PRODUCTS = ${safeCatalogJson};
-    const CATEGORIES = ['Todo','Mujer','Hombre','Niños','Zapatos','Accesorios'];
+    const CATEGORIES = ['Todo','Ropa de mujer','Hombre','Niños','Zapatos','Accesorios','Hogar y cocina'];
     let activeCat = 'Todo';
     let cart = [];
 
@@ -120,7 +120,7 @@ export function downloadSingleHtmlStore(products: Product[]) {
 
     function render() {
       const q = document.getElementById('q').value.toLowerCase();
-      const list = PRODUCTS.filter(p => (activeCat==='Todo' || p.category===activeCat) && (p.name.toLowerCase().includes(q) || p.description.toLowerCase().includes(q)));
+      const list = PRODUCTS.filter(p => (activeCat==='Todo' || p.category===activeCat || (activeCat==='Ropa de mujer' && p.category==='Mujer')) && (p.name.toLowerCase().includes(q) || p.description.toLowerCase().includes(q)));
       document.getElementById('grid').innerHTML = list.map(p => {
         const imgUrl = p.images && p.images[0] ? safeImg(p.images[0]) : '';
         return '<div class="card" onclick="openPdp(\\''+esc(p.id)+'\\')">' +

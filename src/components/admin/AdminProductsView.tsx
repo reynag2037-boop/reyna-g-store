@@ -23,6 +23,8 @@ import {
   isSafeHttpUrl,
   isSafeImageSrc,
 } from '../../utils/adminFormat';
+import { isRopaDeMujerCategory, normalizeCategoryKey } from '../../services/adminFirestore';
+import { ROPA_DE_MUJER_CATEGORY_NAME } from '../../data/adminSeed';
 import { ConfirmDialog, KpiCard, PaginationBar, ProductThumb, StatusBadge } from './AdminUI';
 
 interface AdminProductsViewProps {
@@ -61,11 +63,21 @@ export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
   const pageSize = 10;
 
   const allCategoryNames = useMemo(() => {
-    const set = new Set<string>(categories.map((c) => c.name));
+    const result: string[] = [];
+    const seen = new Set<string>();
+    const add = (name: string) => {
+      const cleaned = isRopaDeMujerCategory(name) ? ROPA_DE_MUJER_CATEGORY_NAME : name.trim();
+      if (!cleaned) return;
+      const key = normalizeCategoryKey(cleaned);
+      if (seen.has(key)) return;
+      seen.add(key);
+      result.push(cleaned);
+    };
+    categories.forEach((c) => add(c.name));
     products.forEach((p) => {
-      if (p.category) set.add(p.category);
+      if (p.category) add(p.category);
     });
-    return Array.from(set);
+    return result;
   }, [categories, products]);
 
   const filtered = useMemo(() => {
@@ -73,7 +85,12 @@ export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
     return products.filter((p) => {
       const label = getAvailabilityLabel(p);
       if (statusFilter !== 'Todos' && label !== statusFilter) return false;
-      if (catFilter !== 'Todas' && p.category !== catFilter) return false;
+      if (catFilter !== 'Todas') {
+        const matchCat = isRopaDeMujerCategory(catFilter)
+          ? isRopaDeMujerCategory(p.category)
+          : normalizeCategoryKey(p.category) === normalizeCategoryKey(catFilter);
+        if (!matchCat) return false;
+      }
       if (q) {
         const hay = `${p.name} ${p.sku} ${p.category} ${p.subcategory} ${p.description || ''} ${p.supplierName || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
