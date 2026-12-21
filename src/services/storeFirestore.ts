@@ -196,6 +196,8 @@ function sanitizeProductPayload(product: Product, nowIso: string): Product {
   if (product.supplierPhone) base.supplierPhone = String(product.supplierPhone).slice(0, 40);
   if (product.tagColor) base.tagColor = String(product.tagColor).slice(0, 20);
   if (product.status) base.status = String(product.status).slice(0, 40);
+  if (product.talla?.trim()) base.talla = String(product.talla).trim().slice(0, 40);
+  if (product.material?.trim()) base.material = String(product.material).trim().slice(0, 120);
   if (product.temporada?.trim()) base.temporada = String(product.temporada).trim().slice(0, 80);
   if (product.tipoImpresion?.trim()) base.tipoImpresion = String(product.tipoImpresion).trim().slice(0, 80);
   if (product.elasticidadTela?.trim()) base.elasticidadTela = String(product.elasticidadTela).trim().slice(0, 80);

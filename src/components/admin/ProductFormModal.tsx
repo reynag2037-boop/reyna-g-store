@@ -12,6 +12,7 @@ import {
   Link2,
   Star,
   GripVertical,
+  Trash2,
 } from 'lucide-react';
 import { CurrencyCode, GarmentType, Product, RopaDeMujerFilterKey } from '../../types/store';
 import { CategoryRecord } from '../../types/admin';
@@ -83,8 +84,10 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   // 2. Categoría y subcategoría
   const [category, setCategory] = useState('');
   const [subcategory, setSubcategory] = useState('');
-  // 2b. Atributos opcionales de "Ropa de mujer"
+  // 2b. Atributos opcionales de "Ropa de mujer" (vista compacta dinámica)
   const [womenAttrs, setWomenAttrs] = useState<Partial<Record<RopaDeMujerFilterKey, string>>>({});
+  const [activeAttrKeys, setActiveAttrKeys] = useState<RopaDeMujerFilterKey[]>([]);
+  const [addingAttrOpen, setAddingAttrOpen] = useState(false);
 
   // 3. Precios (MXN)
   const [costPrice, setCostPrice] = useState<number>(0);
@@ -134,7 +137,9 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       const rawCat = editingProduct.category || currentCategories[0]?.name || ROPA_DE_MUJER_CATEGORY_NAME;
       setCategory(isRopaDeMujerCategory(rawCat) ? ROPA_DE_MUJER_CATEGORY_NAME : rawCat);
       setSubcategory(editingProduct.subcategory || '');
-      setWomenAttrs({
+      const savedAttrs: Partial<Record<RopaDeMujerFilterKey, string>> = {
+        talla: editingProduct.talla || '',
+        material: editingProduct.material || '',
         temporada: editingProduct.temporada || '',
         tipoImpresion: editingProduct.tipoImpresion || '',
         elasticidadTela: editingProduct.elasticidadTela || '',
@@ -144,7 +149,12 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         estampado: editingProduct.estampado || '',
         instruccionesCuidado: editingProduct.instruccionesCuidado || '',
         metodoTejido: editingProduct.metodoTejido || '',
-      });
+      };
+      setWomenAttrs(savedAttrs);
+      setActiveAttrKeys(
+        ROPA_DE_MUJER_FILTER_GROUPS.map((g) => g.key).filter((k) => Boolean(savedAttrs[k]?.trim()))
+      );
+      setAddingAttrOpen(false);
       setCostPrice(
         typeof editingProduct.costPrice === 'number'
           ? editingProduct.costPrice
@@ -167,6 +177,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setCategory(defCat);
       setSubcategory(currentCategories[0]?.subcategories?.[0] || '');
       setWomenAttrs({});
+      setActiveAttrKeys([]);
+      setAddingAttrOpen(false);
       setCostPrice(0);
       setPrice(0);
       setOldPrice(0);
@@ -406,6 +418,16 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         safeOldPrice > safePrice ? Math.round(((safeOldPrice - safePrice) / safeOldPrice) * 100) : 0;
       const cleanGallery = gallery.filter((s) => isSafeImageSrc(s)).slice(0, MAX_IMAGES);
 
+      const baseSizes = editingProduct?.sizes?.length
+        ? [...editingProduct.sizes]
+        : ['XS', 'S', 'M', 'L', 'XL'];
+      const chosenTalla = isRopaMujer ? (womenAttrs.talla || '').trim() : '';
+      const syncedSizes =
+        chosenTalla &&
+        !baseSizes.some((sz) => normalizeCategoryKey(sz) === normalizeCategoryKey(chosenTalla))
+          ? [...baseSizes, chosenTalla]
+          : baseSizes;
+
       const payload: Product = {
         id: editingProduct?.id || `rg-${Date.now()}`,
         sku: sku.trim() || generateSku(category),
@@ -430,7 +452,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         rating: editingProduct?.rating ?? 4.9,
         reviewsCount: editingProduct?.reviewsCount ?? 0,
         soldLabel: editingProduct?.soldLabel ?? 'Nuevo ingreso',
-        sizes: editingProduct?.sizes?.length ? editingProduct.sizes : ['XS', 'S', 'M', 'L', 'XL'],
+        sizes: syncedSizes,
         colors: editingProduct?.colors?.length
           ? editingProduct.colors
           : [{ name: 'Principal', hex: tagColor }],
@@ -439,6 +461,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         garmentType,
         ...(isRopaMujer
           ? {
+              talla: womenAttrs.talla?.trim() || undefined,
+              material: womenAttrs.material?.trim() || undefined,
               temporada: womenAttrs.temporada?.trim() || undefined,
               tipoImpresion: womenAttrs.tipoImpresion?.trim() || undefined,
               elasticidadTela: womenAttrs.elasticidadTela?.trim() || undefined,
@@ -884,48 +908,141 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
             </div>
           </section>
 
-          {/* 2b. Atributos y filtros (Ropa de mujer, opcional) */}
-          {isRopaMujer && (
-            <section className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F3F4F6] pb-2">
-                <h3 className="font-display text-sm font-bold text-[#111318]">
-                  2b. Atributos de filtro — Ropa de mujer (opcional)
-                </h3>
-                <span className="text-[11px] text-[#6B7280]">
-                  Ayudan a filtrar en tu tienda online
-                </span>
-              </div>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {ROPA_DE_MUJER_FILTER_GROUPS.map((group) => {
-                  const val = womenAttrs[group.key] || '';
-                  return (
-                    <div key={group.key}>
-                      <label className="block text-xs font-semibold text-[#374151]">
-                        {group.label}
+          {/* 2b. Atributos de filtro (Ropa de mujer, vista compacta opcional) */}
+          {isRopaMujer && (() => {
+            const availableGroupsToAdd = ROPA_DE_MUJER_FILTER_GROUPS.filter(
+              (g) => !activeAttrKeys.includes(g.key)
+            );
+            return (
+              <section className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F3F4F6] pb-2">
+                  <div>
+                    <h3 className="font-display text-sm font-bold text-[#111318]">
+                      2b. Atributos de filtro (opcional)
+                    </h3>
+                    <p className="text-[11px] text-[#6B7280]">
+                      Solo se muestran los atributos que agregues a este producto.
+                    </p>
+                  </div>
+                  {availableGroupsToAdd.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setAddingAttrOpen((v) => !v)}
+                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-[#111318] bg-white px-3 text-[11px] font-semibold text-[#111318] transition-colors hover:bg-[#111318] hover:text-white whitespace-nowrap"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Agregar atributo
+                    </button>
+                  )}
+                </div>
+
+                {/* Selector desplegable con búsqueda para elegir qué atributo agregar */}
+                {addingAttrOpen && availableGroupsToAdd.length > 0 && (
+                  <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
+                    <div className="mb-1 flex items-center justify-between">
+                      <label className="text-xs font-semibold text-[#374151]">
+                        Elige el atributo que deseas añadir
                       </label>
-                      <SearchableCombobox
-                        value={val}
-                        options={group.options}
-                        secondaryLabel="Limpiar"
-                        secondaryOptions={val ? ['Sin especificar'] : []}
-                        placeholder="Sin especificar"
-                        searchPlaceholder={`Buscar ${group.label.toLowerCase()}...`}
-                        emptyLabel="Sin coincidencias"
-                        onChange={(next) => {
-                          const cleared =
-                            normalizeCategoryKey(next) === normalizeCategoryKey('Sin especificar');
-                          setWomenAttrs((prev) => ({
-                            ...prev,
-                            [group.key]: cleared ? '' : next,
-                          }));
-                        }}
-                      />
+                      <button
+                        type="button"
+                        onClick={() => setAddingAttrOpen(false)}
+                        aria-label="Cancelar"
+                        className="rounded-md p-1 text-[#6B7280] hover:bg-[#E5E7EB] hover:text-[#111318]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
                     </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
+                    <SearchableCombobox
+                      value=""
+                      options={availableGroupsToAdd.map((g) => g.label)}
+                      primaryLabel="Atributos disponibles"
+                      placeholder="Buscar atributo (ej. Material, Talla, Cuello)..."
+                      searchPlaceholder="Escribe para filtrar atributos..."
+                      emptyLabel="No hay más atributos que coincidan"
+                      onChange={(selectedLabel) => {
+                        const found = availableGroupsToAdd.find(
+                          (g) =>
+                            normalizeCategoryKey(g.label) === normalizeCategoryKey(selectedLabel)
+                        );
+                        if (!found) return;
+                        setActiveAttrKeys((prev) =>
+                          prev.includes(found.key) ? prev : [...prev, found.key]
+                        );
+                        setAddingAttrOpen(false);
+                      }}
+                    />
+                  </div>
+                )}
+
+                {/* Lista compacta de atributos agregados */}
+                {activeAttrKeys.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-[#D1D5DB] bg-[#F9FAFB] px-4 py-3 text-center text-xs text-[#6B7280]">
+                    Sin atributos agregados. Usa <strong className="text-[#111318]">+ Agregar atributo</strong> si deseas añadir talla, material, temporada u otros detalles.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {activeAttrKeys.map((attrKey) => {
+                      const group = ROPA_DE_MUJER_FILTER_GROUPS.find((g) => g.key === attrKey);
+                      if (!group) return null;
+                      const val = womenAttrs[group.key] || '';
+                      return (
+                        <div
+                          key={group.key}
+                          className="grid grid-cols-1 items-end gap-2 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3 sm:grid-cols-12"
+                        >
+                          <div className="sm:col-span-4">
+                            <span className="block text-xs font-semibold text-[#111318]">
+                              {group.label}
+                            </span>
+                            <span className="text-[10px] text-[#6B7280]">
+                              {group.key === 'talla'
+                                ? 'Se sincroniza con las tallas del producto'
+                                : 'Selecciona o escribe un valor'}
+                            </span>
+                          </div>
+                          <div className="flex items-end gap-2 sm:col-span-8">
+                            <div className="min-w-0 flex-1">
+                              <SearchableCombobox
+                                value={val}
+                                options={group.options}
+                                placeholder={`Elegir ${group.label.toLowerCase()}...`}
+                                searchPlaceholder={`Buscar o escribir ${group.label.toLowerCase()}...`}
+                                emptyLabel="Sin coincidencias"
+                                onChange={(next) => {
+                                  setWomenAttrs((prev) => ({
+                                    ...prev,
+                                    [group.key]: next,
+                                  }));
+                                }}
+                                onCreate={async (customVal) => {
+                                  setWomenAttrs((prev) => ({
+                                    ...prev,
+                                    [group.key]: customVal,
+                                  }));
+                                }}
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              title={`Quitar ${group.label}`}
+                              aria-label={`Quitar ${group.label}`}
+                              onClick={() => {
+                                setActiveAttrKeys((prev) => prev.filter((k) => k !== group.key));
+                                setWomenAttrs((prev) => ({ ...prev, [group.key]: '' }));
+                              }}
+                              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E5E7EB] bg-white text-[#6B7280] transition-colors hover:border-[#FECACA] hover:bg-[#FEE2E2] hover:text-[#B91C1C]"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            );
+          })()}
 
           {/* 3. Precios (MXN) */}
           <section className="space-y-4">

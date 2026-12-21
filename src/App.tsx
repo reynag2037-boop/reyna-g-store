@@ -289,9 +289,21 @@ export default function App() {
         for (const group of ROPA_DE_MUJER_FILTER_GROUPS) {
           const wanted = womenFilters[group.key];
           if (wanted) {
-            const actual = p[group.key] || '';
-            if (normalizeCategoryKey(actual) !== normalizeCategoryKey(wanted)) {
-              return false;
+            const wantedKey = normalizeCategoryKey(wanted);
+            if (group.key === 'talla') {
+              const directMatch =
+                normalizeCategoryKey(p.talla || '') === wantedKey;
+              const variantMatch =
+                Array.isArray(p.sizes) &&
+                p.sizes.some((sz) => normalizeCategoryKey(sz) === wantedKey);
+              if (!directMatch && !variantMatch) {
+                return false;
+              }
+            } else {
+              const actual = p[group.key] || '';
+              if (normalizeCategoryKey(actual) !== wantedKey) {
+                return false;
+              }
             }
           }
         }
@@ -299,13 +311,19 @@ export default function App() {
           return false;
         }
       }
-      if (selectedSizeFilter !== 'Todas' && !p.sizes.includes(selectedSizeFilter)) return false;
+      if (
+        selectedSizeFilter !== 'Todas' &&
+        !p.sizes.some((sz) => normalizeCategoryKey(sz) === normalizeCategoryKey(selectedSizeFilter)) &&
+        normalizeCategoryKey(p.talla || '') !== normalizeCategoryKey(selectedSizeFilter)
+      ) {
+        return false;
+      }
       if (colorRegex && !p.colors.some((c) => colorRegex.test(c.name))) return false;
       if (priceRange === 'under500' && p.price > 500) return false;
       if (priceRange === '500to800' && (p.price < 500 || p.price > 800)) return false;
       if (priceRange === 'over800' && p.price <= 800) return false;
       if (q) {
-        const hay = `${p.name} ${p.description} ${p.category} ${p.subcategory} ${p.sku}`.toLowerCase();
+        const hay = `${p.name} ${p.description} ${p.category} ${p.subcategory} ${p.sku} ${p.material || ''} ${p.talla || ''} ${p.temporada || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;

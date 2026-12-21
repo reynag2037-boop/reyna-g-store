@@ -54,6 +54,8 @@ export interface Product {
   imagenes?: string[];
   garmentType: GarmentType;
   // Optional filter attributes for "Ropa de mujer"
+  talla?: string;
+  material?: string;
   temporada?: string;
   tipoImpresion?: string;
   elasticidadTela?: string;
@@ -68,6 +70,8 @@ export interface Product {
 }
 
 export type RopaDeMujerFilterKey =
+  | 'talla'
+  | 'material'
   | 'temporada'
   | 'tipoImpresion'
   | 'elasticidadTela'
