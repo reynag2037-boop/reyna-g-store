@@ -1,5 +1,6 @@
 import { CategoryRecord } from '../types/admin';
 import { RopaDeMujerFilterKey } from '../types/store';
+import { HOGAR_Y_COCINA_SUBCATEGORIES_TAXONOMY } from './hogarYCocinaTaxonomy';
 
 export const ROPA_DE_MUJER_CATEGORY_NAME = 'Ropa de mujer';
 
@@ -304,40 +305,9 @@ export const ROPA_DE_MUJER_REVIEW_OPTIONS: Array<{ label: string; minRating: num
 
 export const HOGAR_Y_COCINA_CATEGORY_NAME = 'Hogar y cocina';
 
-export const HOGAR_Y_COCINA_SUBCATEGORIES: string[] = [
-  'Decoración del hogar',
-  'Ropa de cama',
-  'Utensilios de cocina',
-  'Organización del hogar',
-  'Organización de cocina',
-  'Cojines y decoración de sofá',
-  'Lavandería y accesorios',
-  'Eventos y fiestas',
-  'Decoración de temporada',
-  'Baño',
-  'Comedor y entretenimiento',
-  'Toallas y cortinas de ducha',
-  'Ventanas y cortinas',
-  'Iluminación y accesorios',
-  'Tapetes y alfombras',
-  'Manteles y paños de cocina',
-  'Sartenes y ollas',
-  'Cristalería y copas',
-  'Suministros de limpieza',
-  'Utensilios para hornear',
-  'Cobijas',
-  'Arte mural',
-  'Climatización',
-  'Cafetería',
-  'Electrodomésticos chicos',
-  'Termos y vasos portátiles',
-  'Artículos del hogar para niños',
-  'Aspiradoras y cuidado de pisos',
-  'Catering y desechables',
-  'Humidificadores',
-  'Licorería',
-  'Planchas y vaporizadores',
-];
+export const HOGAR_Y_COCINA_SUBCATEGORIES: string[] = HOGAR_Y_COCINA_SUBCATEGORIES_TAXONOMY.map(
+  (s) => s.name
+);
 
 export const SEED_CATEGORIES: CategoryRecord[] = [
   {

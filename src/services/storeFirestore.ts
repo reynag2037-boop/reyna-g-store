@@ -208,6 +208,19 @@ function sanitizeProductPayload(product: Product, nowIso: string): Product {
   if (product.estampado?.trim()) base.estampado = String(product.estampado).trim().slice(0, 80);
   if (product.instruccionesCuidado?.trim()) base.instruccionesCuidado = String(product.instruccionesCuidado).trim().slice(0, 120);
   if (product.metodoTejido?.trim()) base.metodoTejido = String(product.metodoTejido).trim().slice(0, 80);
+  if (product.attributes && typeof product.attributes === 'object') {
+    const cleanAttrs: Record<string, string> = {};
+    let count = 0;
+    for (const [k, v] of Object.entries(product.attributes)) {
+      if (count >= 40) break;
+      const cleanKey = String(k || '').trim().slice(0, 80);
+      const cleanVal = String(v ?? '').trim().slice(0, 160);
+      if (!cleanKey || !cleanVal) continue;
+      cleanAttrs[cleanKey] = cleanVal;
+      count += 1;
+    }
+    if (count > 0) base.attributes = cleanAttrs;
+  }
 
   return base;
 }

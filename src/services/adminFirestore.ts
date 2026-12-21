@@ -28,6 +28,11 @@ export function isRopaDeMujerCategory(name?: string): boolean {
   return key === normalizeCategoryKey(ROPA_DE_MUJER_CATEGORY_NAME) || key === 'mujer';
 }
 
+export function isHogarYCocinaCategory(name?: string): boolean {
+  const key = normalizeCategoryKey(name || '');
+  return key === normalizeCategoryKey(HOGAR_Y_COCINA_CATEGORY_NAME) || key === 'hogar y cosina';
+}
+
 const ROPA_DE_MUJER_SUBCATEGORY_ALIASES: Record<string, string[]> = {
   'vestidos de mujer': ['vestidos', 'vestido'],
   'blusas y camisas para mujer': ['blusas', 'blusa', 'camisas', 'camisa'],
@@ -121,11 +126,14 @@ export function mergeCategories(
 
   // 1. Default base categories (always visible)
   defaults.forEach(upsert);
-  // 2. Custom categories from Firestore (map legacy "Mujer" onto "Ropa de mujer" without dropping data)
-  const hogarKey = normalizeCategoryKey(HOGAR_Y_COCINA_CATEGORY_NAME);
+  // 2. Custom categories from Firestore (map legacy "Mujer" onto "Ropa de mujer" and fix "Hogar y cosina" typo)
   firestoreItems.forEach((cat) => {
     if (isRopaDeMujerCategory(cat.name) && normalizeCategoryKey(cat.name) === 'mujer') {
       // Skip legacy short subcategories from duplicating under Ropa de mujer
+      return;
+    }
+    if (isHogarYCocinaCategory(cat.name)) {
+      upsert({ ...cat, name: HOGAR_Y_COCINA_CATEGORY_NAME });
       return;
     }
     upsert(cat);
@@ -133,10 +141,14 @@ export function mergeCategories(
   // 3. Any categories/subcategories already used in loaded products
   products.forEach((p) => {
     if (!p?.category?.trim()) return;
-    const isHogar = normalizeCategoryKey(p.category) === hogarKey;
+    const isHogar = isHogarYCocinaCategory(p.category);
     const isMujer = isRopaDeMujerCategory(p.category);
     upsert({
-      name: isMujer ? ROPA_DE_MUJER_CATEGORY_NAME : p.category,
+      name: isMujer
+        ? ROPA_DE_MUJER_CATEGORY_NAME
+        : isHogar
+        ? HOGAR_Y_COCINA_CATEGORY_NAME
+        : p.category,
       // Keep Hogar y cocina & Ropa de mujer strictly to their official subcategories (+ custom ones saved in Firestore)
       subcategories: !isHogar && !isMujer && p.subcategory?.trim() ? [p.subcategory] : [],
     });

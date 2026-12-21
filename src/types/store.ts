@@ -66,6 +66,8 @@ export interface Product {
   estampado?: string;
   instruccionesCuidado?: string;
   metodoTejido?: string;
+  // Modular optional attributes for "Hogar y cocina" (and extensible categories)
+  attributes?: Record<string, string>;
   createdAt?: string;
   updatedAt?: string;
 }

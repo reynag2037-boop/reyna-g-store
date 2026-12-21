@@ -26,6 +26,7 @@ import {
   isSafeImageSrc,
 } from '../../utils/adminFormat';
 import {
+  isHogarYCocinaCategory,
   isRopaDeMujerCategory,
   normalizeCategoryKey,
 } from '../../services/adminFirestore';
@@ -37,6 +38,11 @@ import {
   ROPA_DE_MUJER_FILTER_GROUPS,
   ROPA_DE_MUJER_SUBCATEGORIES,
 } from '../../data/adminSeed';
+import {
+  getHogarYCocinaAttributes,
+  HOGAR_Y_COCINA_UNIFIED_ATTRIBUTES,
+  TaxonomyAttribute,
+} from '../../data/hogarYCocinaTaxonomy';
 import { SearchableCombobox } from './SearchableCombobox';
 
 interface ProductFormModalProps {
@@ -85,9 +91,11 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   // 2. Categoría y subcategoría
   const [category, setCategory] = useState('');
   const [subcategory, setSubcategory] = useState('');
-  // 2b. Atributos opcionales de "Ropa de mujer" (vista compacta dinámica)
+  // 2b. Atributos opcionales de "Ropa de mujer" / "Hogar y cocina" (vista compacta dinámica)
   const [womenAttrs, setWomenAttrs] = useState<Partial<Record<RopaDeMujerFilterKey, string>>>({});
   const [activeAttrKeys, setActiveAttrKeys] = useState<RopaDeMujerFilterKey[]>([]);
+  const [homeAttrs, setHomeAttrs] = useState<Record<string, string>>({});
+  const [activeHomeAttrKeys, setActiveHomeAttrKeys] = useState<string[]>([]);
   const [addingAttrOpen, setAddingAttrOpen] = useState(false);
 
   // 3. Precios (MXN)
@@ -136,7 +144,13 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setDescription(editingProduct.description || '');
       setDisponible(isProductAvailable(editingProduct));
       const rawCat = editingProduct.category || currentCategories[0]?.name || ROPA_DE_MUJER_CATEGORY_NAME;
-      setCategory(isRopaDeMujerCategory(rawCat) ? ROPA_DE_MUJER_CATEGORY_NAME : rawCat);
+      setCategory(
+        isRopaDeMujerCategory(rawCat)
+          ? ROPA_DE_MUJER_CATEGORY_NAME
+          : isHogarYCocinaCategory(rawCat)
+          ? HOGAR_Y_COCINA_CATEGORY_NAME
+          : rawCat
+      );
       setSubcategory(editingProduct.subcategory || '');
       const savedAttrs: Partial<Record<RopaDeMujerFilterKey, string>> = {
         color: editingProduct.color || '',
@@ -155,6 +169,13 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setWomenAttrs(savedAttrs);
       setActiveAttrKeys(
         ROPA_DE_MUJER_FILTER_GROUPS.map((g) => g.key).filter((k) => Boolean(savedAttrs[k]?.trim()))
+      );
+      const savedHomeAttrs: Record<string, string> = editingProduct.attributes
+        ? { ...editingProduct.attributes }
+        : {};
+      setHomeAttrs(savedHomeAttrs);
+      setActiveHomeAttrKeys(
+        Object.keys(savedHomeAttrs).filter((k) => Boolean(savedHomeAttrs[k]?.trim()))
       );
       setAddingAttrOpen(false);
       setCostPrice(
@@ -180,6 +201,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setSubcategory(currentCategories[0]?.subcategories?.[0] || '');
       setWomenAttrs({});
       setActiveAttrKeys([]);
+      setHomeAttrs({});
+      setActiveHomeAttrKeys([]);
       setAddingAttrOpen(false);
       setCostPrice(0);
       setPrice(0);
@@ -214,8 +237,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
     return result;
   }, [categories, category]);
 
-  const isHogarYCocina =
-    normalizeCategoryKey(category) === normalizeCategoryKey(HOGAR_Y_COCINA_CATEGORY_NAME);
+  const isHogarYCocina = isHogarYCocinaCategory(category);
   const isRopaMujer = isRopaDeMujerCategory(category);
   const isStrictSubcategoryList = isHogarYCocina || isRopaMujer;
 
@@ -450,6 +472,14 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         }
       }
 
+      const cleanHomeAttrs: Record<string, string> = {};
+      if (isHogarYCocina) {
+        activeHomeAttrKeys.forEach((k) => {
+          const v = (homeAttrs[k] || '').trim();
+          if (v) cleanHomeAttrs[k] = v;
+        });
+      }
+
       const payload: Product = {
         id: editingProduct?.id || `rg-${Date.now()}`,
         sku: sku.trim() || generateSku(category),
@@ -494,6 +524,9 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
               instruccionesCuidado: womenAttrs.instruccionesCuidado?.trim() || undefined,
               metodoTejido: womenAttrs.metodoTejido?.trim() || undefined,
             }
+          : {}),
+        ...(isHogarYCocina && Object.keys(cleanHomeAttrs).length > 0
+          ? { attributes: cleanHomeAttrs }
           : {}),
         isFlashSale: editingProduct?.isFlashSale ?? false,
         isBestSeller: editingProduct?.isBestSeller ?? false,
@@ -815,9 +848,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                   createBusy={inlineBusy}
                   onChange={(next) => {
                     setCategory(next);
-                    const nextIsHogar =
-                      normalizeCategoryKey(next) ===
-                      normalizeCategoryKey(HOGAR_Y_COCINA_CATEGORY_NAME);
+                    setAddingAttrOpen(false);
+                    const nextIsHogar = isHogarYCocinaCategory(next);
                     const nextIsMujer = isRopaDeMujerCategory(next);
                     const found = categories.find(
                       (c) => normalizeCategoryKey(c.name) === normalizeCategoryKey(next)
@@ -896,6 +928,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                     const isNone =
                       normalizeCategoryKey(next) === normalizeCategoryKey('Sin subcategoría');
                     setSubcategory(isNone ? '' : next);
+                    setAddingAttrOpen(false);
                   }}
                   onCreate={createSubcategoryAndSelect}
                 />
@@ -929,11 +962,23 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
             </div>
           </section>
 
-          {/* 2b. Atributos de filtro (Ropa de mujer, vista compacta opcional) */}
-          {isRopaMujer && (() => {
-            const availableGroupsToAdd = ROPA_DE_MUJER_FILTER_GROUPS.filter(
-              (g) => !activeAttrKeys.includes(g.key)
+          {/* 2b. Atributos de filtro (Ropa de mujer / Hogar y cocina, vista compacta opcional) */}
+          {(isRopaMujer || isHogarYCocina) && (() => {
+            const hogarCatalog: TaxonomyAttribute[] = isHogarYCocina
+              ? getHogarYCocinaAttributes(subcategory)
+              : [];
+            const activeKeys: string[] = isRopaMujer ? activeAttrKeys : activeHomeAttrKeys;
+            const catalog: TaxonomyAttribute[] = isRopaMujer
+              ? ROPA_DE_MUJER_FILTER_GROUPS
+              : hogarCatalog;
+            const availableGroupsToAdd = catalog.filter(
+              (g) => !activeKeys.includes(g.key)
             );
+            const subtitle = isHogarYCocina
+              ? subcategory
+                ? `Atributos para "${subcategory}". Solo se muestran los que agregues.`
+                : 'Atributos de Hogar y cocina. Solo se muestran los que agregues.'
+              : 'Solo se muestran los atributos que agregues a este producto.';
             return (
               <section className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F3F4F6] pb-2">
@@ -941,9 +986,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                     <h3 className="font-display text-sm font-bold text-[#111318]">
                       2b. Atributos de filtro (opcional)
                     </h3>
-                    <p className="text-[11px] text-[#6B7280]">
-                      Solo se muestran los atributos que agregues a este producto.
-                    </p>
+                    <p className="text-[11px] text-[#6B7280]">{subtitle}</p>
                   </div>
                   {availableGroupsToAdd.length > 0 && (
                     <button
@@ -977,7 +1020,11 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                       value=""
                       options={availableGroupsToAdd.map((g) => g.label)}
                       primaryLabel="Atributos disponibles"
-                      placeholder="Buscar atributo (ej. Color, Material, Talla)..."
+                      placeholder={
+                        isHogarYCocina
+                          ? 'Buscar atributo (ej. Color, Material, Forma)...'
+                          : 'Buscar atributo (ej. Color, Material, Talla)...'
+                      }
                       searchPlaceholder="Escribe para filtrar atributos..."
                       emptyLabel="No hay más atributos que coincidan"
                       onChange={(selectedLabel) => {
@@ -986,9 +1033,16 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                             normalizeCategoryKey(g.label) === normalizeCategoryKey(selectedLabel)
                         );
                         if (!found) return;
-                        setActiveAttrKeys((prev) =>
-                          prev.includes(found.key) ? prev : [...prev, found.key]
-                        );
+                        if (isRopaMujer) {
+                          const typedKey = found.key as RopaDeMujerFilterKey;
+                          setActiveAttrKeys((prev) =>
+                            prev.includes(typedKey) ? prev : [...prev, typedKey]
+                          );
+                        } else {
+                          setActiveHomeAttrKeys((prev) =>
+                            prev.includes(found.key) ? prev : [...prev, found.key]
+                          );
+                        }
                         setAddingAttrOpen(false);
                       }}
                     />
@@ -996,16 +1050,42 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 )}
 
                 {/* Lista compacta de atributos agregados */}
-                {activeAttrKeys.length === 0 ? (
+                {activeKeys.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-[#D1D5DB] bg-[#F9FAFB] px-4 py-3 text-center text-xs text-[#6B7280]">
-                    Sin atributos agregados. Usa <strong className="text-[#111318]">+ Agregar atributo</strong> si deseas añadir color, talla, material, temporada u otros detalles.
+                    {isHogarYCocina ? (
+                      <>
+                        Sin atributos agregados. Usa <strong className="text-[#111318]">+ Agregar atributo</strong> si deseas añadir color, material, forma, ocasión u otros detalles.
+                      </>
+                    ) : (
+                      <>
+                        Sin atributos agregados. Usa <strong className="text-[#111318]">+ Agregar atributo</strong> si deseas añadir color, talla, material, temporada u otros detalles.
+                      </>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-2.5">
-                    {activeAttrKeys.map((attrKey) => {
-                      const group = ROPA_DE_MUJER_FILTER_GROUPS.find((g) => g.key === attrKey);
+                    {activeKeys.map((attrKey) => {
+                      const group: TaxonomyAttribute | undefined = isRopaMujer
+                        ? ROPA_DE_MUJER_FILTER_GROUPS.find((g) => g.key === attrKey)
+                        : hogarCatalog.find((g) => g.key === attrKey) ||
+                          HOGAR_Y_COCINA_UNIFIED_ATTRIBUTES.find((g) => g.key === attrKey) || {
+                            key: attrKey,
+                            label: attrKey,
+                            options: [],
+                          };
                       if (!group) return null;
-                      const val = womenAttrs[group.key] || '';
+                      const val = isRopaMujer
+                        ? womenAttrs[group.key as RopaDeMujerFilterKey] || ''
+                        : homeAttrs[group.key] || '';
+                      const helperText = isRopaMujer
+                        ? group.key === 'talla'
+                          ? 'Se sincroniza con las tallas del producto'
+                          : group.key === 'color'
+                          ? 'Se sincroniza con los colores del producto'
+                          : 'Selecciona o escribe un valor'
+                        : group.options.length === 0
+                        ? 'Escribe un valor personalizado'
+                        : 'Selecciona o escribe un valor';
                       return (
                         <div
                           key={group.key}
@@ -1015,33 +1095,49 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                             <span className="block text-xs font-semibold text-[#111318]">
                               {group.label}
                             </span>
-                            <span className="text-[10px] text-[#6B7280]">
-                              {group.key === 'talla'
-                                ? 'Se sincroniza con las tallas del producto'
-                                : group.key === 'color'
-                                ? 'Se sincroniza con los colores del producto'
-                                : 'Selecciona o escribe un valor'}
-                            </span>
+                            <span className="text-[10px] text-[#6B7280]">{helperText}</span>
                           </div>
                           <div className="flex items-end gap-2 sm:col-span-8">
                             <div className="min-w-0 flex-1">
                               <SearchableCombobox
                                 value={val}
                                 options={group.options}
-                                placeholder={`Elegir ${group.label.toLowerCase()}...`}
+                                placeholder={
+                                  group.options.length === 0
+                                    ? `Escribir ${group.label.toLowerCase()}...`
+                                    : `Elegir ${group.label.toLowerCase()}...`
+                                }
                                 searchPlaceholder={`Buscar o escribir ${group.label.toLowerCase()}...`}
-                                emptyLabel="Sin coincidencias"
+                                emptyLabel={
+                                  group.options.length === 0
+                                    ? 'Escribe un valor personalizado'
+                                    : 'Sin coincidencias'
+                                }
                                 onChange={(next) => {
-                                  setWomenAttrs((prev) => ({
-                                    ...prev,
-                                    [group.key]: next,
-                                  }));
+                                  if (isRopaMujer) {
+                                    setWomenAttrs((prev) => ({
+                                      ...prev,
+                                      [group.key as RopaDeMujerFilterKey]: next,
+                                    }));
+                                  } else {
+                                    setHomeAttrs((prev) => ({
+                                      ...prev,
+                                      [group.key]: next,
+                                    }));
+                                  }
                                 }}
                                 onCreate={async (customVal) => {
-                                  setWomenAttrs((prev) => ({
-                                    ...prev,
-                                    [group.key]: customVal,
-                                  }));
+                                  if (isRopaMujer) {
+                                    setWomenAttrs((prev) => ({
+                                      ...prev,
+                                      [group.key as RopaDeMujerFilterKey]: customVal,
+                                    }));
+                                  } else {
+                                    setHomeAttrs((prev) => ({
+                                      ...prev,
+                                      [group.key]: customVal,
+                                    }));
+                                  }
                                 }}
                               />
                             </div>
@@ -1050,8 +1146,16 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                               title={`Quitar ${group.label}`}
                               aria-label={`Quitar ${group.label}`}
                               onClick={() => {
-                                setActiveAttrKeys((prev) => prev.filter((k) => k !== group.key));
-                                setWomenAttrs((prev) => ({ ...prev, [group.key]: '' }));
+                                if (isRopaMujer) {
+                                  const typedKey = group.key as RopaDeMujerFilterKey;
+                                  setActiveAttrKeys((prev) => prev.filter((k) => k !== typedKey));
+                                  setWomenAttrs((prev) => ({ ...prev, [typedKey]: '' }));
+                                } else {
+                                  setActiveHomeAttrKeys((prev) =>
+                                    prev.filter((k) => k !== group.key)
+                                  );
+                                  setHomeAttrs((prev) => ({ ...prev, [group.key]: '' }));
+                                }
                               }}
                               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E5E7EB] bg-white text-[#6B7280] transition-colors hover:border-[#FECACA] hover:bg-[#FEE2E2] hover:text-[#B91C1C]"
                             >
