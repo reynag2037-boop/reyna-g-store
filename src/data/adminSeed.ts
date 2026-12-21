@@ -39,7 +39,62 @@ export interface WomenFilterGroup {
   options: string[];
 }
 
+export const BASE_COLOR_OPTIONS: string[] = [
+  'Negro',
+  'Blanco',
+  'Rojo',
+  'Azul',
+  'Azul marino',
+  'Azul claro',
+  'Verde',
+  'Verde oliva',
+  'Rosa',
+  'Rosa palo',
+  'Beige',
+  'Café',
+  'Gris',
+  'Gris oscuro',
+  'Amarillo',
+  'Naranja',
+  'Morado',
+  'Lila',
+  'Vino / Guinda',
+  'Dorado',
+  'Plateado',
+  'Multicolor',
+];
+
+export const COLOR_HEX_MAP: Record<string, string> = {
+  negro: '#111318',
+  blanco: '#F9FAFB',
+  rojo: '#DC2626',
+  azul: '#2563EB',
+  'azul marino': '#1E3A5F',
+  'azul claro': '#93C5FD',
+  verde: '#16A34A',
+  'verde oliva': '#6B7A5A',
+  rosa: '#EC4899',
+  'rosa palo': '#E8B4BC',
+  beige: '#D6C3A5',
+  cafe: '#6F4E37',
+  gris: '#9CA3AF',
+  'gris oscuro': '#4B5563',
+  amarillo: '#EAB308',
+  naranja: '#EA580C',
+  morado: '#7C3AED',
+  lila: '#C4B5FD',
+  'vino / guinda': '#722F37',
+  dorado: '#D4AF37',
+  plateado: '#C0C0C0',
+  multicolor: '#E11D48',
+};
+
 export const ROPA_DE_MUJER_FILTER_GROUPS: WomenFilterGroup[] = [
+  {
+    key: 'color',
+    label: 'Color',
+    options: BASE_COLOR_OPTIONS,
+  },
   {
     key: 'talla',
     label: 'Talla',

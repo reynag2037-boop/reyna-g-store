@@ -54,6 +54,7 @@ export interface Product {
   imagenes?: string[];
   garmentType: GarmentType;
   // Optional filter attributes for "Ropa de mujer"
+  color?: string;
   talla?: string;
   material?: string;
   temporada?: string;
@@ -70,6 +71,7 @@ export interface Product {
 }
 
 export type RopaDeMujerFilterKey =
+  | 'color'
   | 'talla'
   | 'material'
   | 'temporada'

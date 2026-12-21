@@ -92,7 +92,7 @@ export const AdminProductsView: React.FC<AdminProductsViewProps> = ({
         if (!matchCat) return false;
       }
       if (q) {
-        const hay = `${p.name} ${p.sku} ${p.category} ${p.subcategory} ${p.description || ''} ${p.supplierName || ''} ${p.talla || ''} ${(p.sizes || []).join(' ')} ${p.material || ''} ${p.temporada || ''} ${p.estiloCuello || ''} ${p.tipoCorte || ''} ${p.estampado || ''}`.toLowerCase();
+        const hay = `${p.name} ${p.sku} ${p.category} ${p.subcategory} ${p.description || ''} ${p.supplierName || ''} ${p.color || ''} ${(p.colors || []).map((c) => c.name).join(' ')} ${p.talla || ''} ${(p.sizes || []).join(' ')} ${p.material || ''} ${p.temporada || ''} ${p.estiloCuello || ''} ${p.tipoCorte || ''} ${p.estampado || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;

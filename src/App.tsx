@@ -286,6 +286,21 @@ export default function App() {
         }
       }
       if (isRopaDeMujerActive) {
+        const matchesColorValue = (actual: string, wanted: string): boolean => {
+          const actualKey = normalizeCategoryKey(actual);
+          const wantedKey = normalizeCategoryKey(wanted);
+          if (!actualKey || !wantedKey) return false;
+          if (actualKey === wantedKey) return true;
+          if (wantedKey.includes('/')) {
+            return wantedKey
+              .split('/')
+              .map((part) => part.trim())
+              .filter(Boolean)
+              .some((part) => actualKey.includes(part));
+          }
+          return actualKey.includes(wantedKey);
+        };
+
         for (const group of ROPA_DE_MUJER_FILTER_GROUPS) {
           const wanted = womenFilters[group.key];
           if (wanted) {
@@ -296,6 +311,14 @@ export default function App() {
               const variantMatch =
                 Array.isArray(p.sizes) &&
                 p.sizes.some((sz) => normalizeCategoryKey(sz) === wantedKey);
+              if (!directMatch && !variantMatch) {
+                return false;
+              }
+            } else if (group.key === 'color') {
+              const directMatch = matchesColorValue(p.color || '', wanted);
+              const variantMatch =
+                Array.isArray(p.colors) &&
+                p.colors.some((c) => matchesColorValue(c.name || '', wanted));
               if (!directMatch && !variantMatch) {
                 return false;
               }
@@ -318,12 +341,18 @@ export default function App() {
       ) {
         return false;
       }
-      if (colorRegex && !p.colors.some((c) => colorRegex.test(c.name))) return false;
+      if (
+        colorRegex &&
+        !colorRegex.test(p.color || '') &&
+        !p.colors.some((c) => colorRegex.test(c.name))
+      ) {
+        return false;
+      }
       if (priceRange === 'under500' && p.price > 500) return false;
       if (priceRange === '500to800' && (p.price < 500 || p.price > 800)) return false;
       if (priceRange === 'over800' && p.price <= 800) return false;
       if (q) {
-        const hay = `${p.name} ${p.description} ${p.category} ${p.subcategory} ${p.sku} ${p.material || ''} ${p.talla || ''} ${p.temporada || ''}`.toLowerCase();
+        const hay = `${p.name} ${p.description} ${p.category} ${p.subcategory} ${p.sku} ${p.color || ''} ${(p.colors || []).map((c) => c.name).join(' ')} ${p.material || ''} ${p.talla || ''} ${p.temporada || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;

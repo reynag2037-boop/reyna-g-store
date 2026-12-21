@@ -30,6 +30,7 @@ import {
   normalizeCategoryKey,
 } from '../../services/adminFirestore';
 import {
+  COLOR_HEX_MAP,
   HOGAR_Y_COCINA_CATEGORY_NAME,
   HOGAR_Y_COCINA_SUBCATEGORIES,
   ROPA_DE_MUJER_CATEGORY_NAME,
@@ -138,6 +139,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
       setCategory(isRopaDeMujerCategory(rawCat) ? ROPA_DE_MUJER_CATEGORY_NAME : rawCat);
       setSubcategory(editingProduct.subcategory || '');
       const savedAttrs: Partial<Record<RopaDeMujerFilterKey, string>> = {
+        color: editingProduct.color || '',
         talla: editingProduct.talla || '',
         material: editingProduct.material || '',
         temporada: editingProduct.temporada || '',
@@ -428,6 +430,26 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
           ? [...baseSizes, chosenTalla]
           : baseSizes;
 
+      const baseColors = editingProduct?.colors?.length
+        ? [...editingProduct.colors]
+        : [{ name: 'Principal', hex: tagColor }];
+      const chosenColor = isRopaMujer ? (womenAttrs.color || '').trim() : '';
+      let syncedColors = baseColors;
+      if (chosenColor) {
+        const chosenColorKey = normalizeCategoryKey(chosenColor);
+        const alreadyHasColor = baseColors.some(
+          (c) => normalizeCategoryKey(c.name) === chosenColorKey
+        );
+        if (!alreadyHasColor) {
+          const swatchHex = COLOR_HEX_MAP[chosenColorKey] || tagColor;
+          const isOnlyPlaceholder =
+            baseColors.length === 1 && normalizeCategoryKey(baseColors[0].name) === 'principal';
+          syncedColors = isOnlyPlaceholder
+            ? [{ name: chosenColor, hex: swatchHex }]
+            : [...baseColors, { name: chosenColor, hex: swatchHex }];
+        }
+      }
+
       const payload: Product = {
         id: editingProduct?.id || `rg-${Date.now()}`,
         sku: sku.trim() || generateSku(category),
@@ -453,14 +475,13 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
         reviewsCount: editingProduct?.reviewsCount ?? 0,
         soldLabel: editingProduct?.soldLabel ?? 'Nuevo ingreso',
         sizes: syncedSizes,
-        colors: editingProduct?.colors?.length
-          ? editingProduct.colors
-          : [{ name: 'Principal', hex: tagColor }],
+        colors: syncedColors,
         images: cleanGallery,
         imagenes: cleanGallery,
         garmentType,
         ...(isRopaMujer
           ? {
+              color: womenAttrs.color?.trim() || undefined,
               talla: womenAttrs.talla?.trim() || undefined,
               material: womenAttrs.material?.trim() || undefined,
               temporada: womenAttrs.temporada?.trim() || undefined,
@@ -956,7 +977,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                       value=""
                       options={availableGroupsToAdd.map((g) => g.label)}
                       primaryLabel="Atributos disponibles"
-                      placeholder="Buscar atributo (ej. Material, Talla, Cuello)..."
+                      placeholder="Buscar atributo (ej. Color, Material, Talla)..."
                       searchPlaceholder="Escribe para filtrar atributos..."
                       emptyLabel="No hay más atributos que coincidan"
                       onChange={(selectedLabel) => {
@@ -977,7 +998,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                 {/* Lista compacta de atributos agregados */}
                 {activeAttrKeys.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-[#D1D5DB] bg-[#F9FAFB] px-4 py-3 text-center text-xs text-[#6B7280]">
-                    Sin atributos agregados. Usa <strong className="text-[#111318]">+ Agregar atributo</strong> si deseas añadir talla, material, temporada u otros detalles.
+                    Sin atributos agregados. Usa <strong className="text-[#111318]">+ Agregar atributo</strong> si deseas añadir color, talla, material, temporada u otros detalles.
                   </div>
                 ) : (
                   <div className="space-y-2.5">
@@ -997,6 +1018,8 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
                             <span className="text-[10px] text-[#6B7280]">
                               {group.key === 'talla'
                                 ? 'Se sincroniza con las tallas del producto'
+                                : group.key === 'color'
+                                ? 'Se sincroniza con los colores del producto'
                                 : 'Selecciona o escribe un valor'}
                             </span>
                           </div>
